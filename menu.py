@@ -11,6 +11,124 @@ from pathlib import Path
 
 from search_engine import DEFAULT_DB_PATH
 
+_PUA_RE = re.compile(r"[\uE000-\uF8FF\U000F0000-\U000FFFFD\U00100000-\U0010FFFD]")
+_WORD_MAP = {
+    "ONE": "1", "TWO": "2", "THREE": "3", "FOUR": "4", "FIVE": "5",
+    "SIX": "6", "SEVEN": "7", "EIGHT": "8", "NINE": "9", "TEN": "10",
+}
+_KNOWN_TITLES = {
+    "keph101": "Ch 1: Units and Measurements",
+    "keph102": "Ch 2: Motion in a Straight Line",
+    "keph103": "Ch 3: Motion in a Plane",
+    "keph104": "Ch 4: Laws of Motion",
+    "keph105": "Ch 5: Work, Energy and Power",
+    "keph106": "Ch 6: System of Particles and Rotational Motion",
+    "keph107": "Ch 7: Gravitation",
+    "keph201": "Ch 8: Mechanical Properties of Solids",
+    "keph202": "Ch 9: Mechanical Properties of Fluids",
+    "keph203": "Ch 10: Thermal Properties of Matter",
+    "keph204": "Ch 11: Thermodynamics",
+    "keph205": "Ch 12: Kinetic Theory",
+    "keph206": "Ch 13: Oscillations",
+    "keph207": "Ch 14: Waves",
+    "keph1a1": "Appendix / Answers (Part I)",
+    "keph1an": "Answers / Notes (Part I)",
+    "keph1ps": "Problem Supplement (Part I)",
+    "keph2a1": "Appendix / Answers (Part II)",
+    "keph2an": "Answers / Notes (Part II)",
+    "keph2ps": "Problem Supplement (Part II)",
+    "leph101": "Ch 1: Electric Charges and Fields",
+    "leph102": "Ch 2: Electrostatic Potential and Capacitance",
+    "leph103": "Ch 3: Current Electricity",
+    "leph104": "Ch 4: Moving Charges and Magnetism",
+    "leph105": "Ch 5: Magnetism and Matter",
+    "leph106": "Ch 6: Electromagnetic Induction",
+    "leph107": "Ch 7: Alternating Current",
+    "leph108": "Ch 8: Electromagnetic Waves",
+    "leph201": "Ch 9: Ray Optics and Optical Instruments",
+    "leph202": "Ch 10: Wave Optics",
+    "leph203": "Ch 11: Dual Nature of Radiation and Matter",
+    "leph204": "Ch 12: Atoms",
+    "leph205": "Ch 13: Nuclei",
+    "leph206": "Ch 14: Semiconductor Electronics",
+    "leph1a1": "Appendix / Answers (Part I)",
+    "leph1an": "Answers / Notes (Part I)",
+    "leph1ps": "Problem Supplement (Part I)",
+    "leph2a1": "Appendix / Answers (Part II)",
+    "leph2an": "Answers / Notes (Part II)",
+    "leph2ps": "Problem Supplement (Part II)",
+    "kech101": "Ch 1: Some Basic Concepts of Chemistry",
+    "kech102": "Ch 2: Structure of Atom",
+    "kech103": "Ch 3: Classification of Elements and Periodicity in Properties",
+    "kech104": "Ch 4: Chemical Bonding and Molecular Structure",
+    "kech105": "Ch 5: Chemical Thermodynamics",
+    "kech106": "Ch 6: Equilibrium",
+    "kech201": "Ch 7: Redox Reactions",
+    "kech202": "Ch 8: Organic Chemistry — Some Basic Principles and Techniques",
+    "kech203": "Ch 9: Hydrocarbons",
+    "kech1a1": "Appendix / Answers (Part I)",
+    "kech1an": "Answers / Notes (Part I)",
+    "kech1ps": "Problem Supplement (Part I)",
+    "kech2a1": "Appendix / Answers (Part II)",
+    "kech2an": "Answers / Notes (Part II)",
+    "kech2ps": "Problem Supplement (Part II)",
+    "lech101": "Ch 1: Solutions",
+    "lech102": "Ch 2: Electrochemistry",
+    "lech103": "Ch 3: Chemical Kinetics",
+    "lech104": "Ch 4: The d- and f-Block Elements",
+    "lech105": "Ch 5: Coordination Compounds",
+    "lech201": "Ch 6: Haloalkanes and Haloarenes",
+    "lech202": "Ch 7: Alcohols, Phenols and Ethers",
+    "lech203": "Ch 8: Aldehydes, Ketones and Carboxylic Acids",
+    "lech204": "Ch 9: Amines",
+    "lech205": "Ch 10: Biomolecules",
+    "lech1a1": "Appendix / Answers (Part I)",
+    "lech1an": "Answers / Notes (Part I)",
+    "lech1ps": "Problem Supplement (Part I)",
+    "lech2a1": "Appendix / Answers (Part II)",
+    "lech2an": "Answers / Notes (Part II)",
+    "lech2ps": "Problem Supplement (Part II)",
+    "kemh101": "Ch 1: Sets",
+    "kemh102": "Ch 2: Relations and Functions",
+    "kemh103": "Ch 3: Trigonometric Functions",
+    "kemh104": "Ch 4: Complex Numbers and Quadratic Equations",
+    "kemh105": "Ch 5: Linear Inequalities",
+    "kemh106": "Ch 6: Permutations and Combinations",
+    "kemh107": "Ch 7: Binomial Theorem",
+    "kemh108": "Ch 8: Sequences and Series",
+    "kemh109": "Ch 9: Straight Lines",
+    "kemh110": "Ch 10: Conic Sections",
+    "kemh111": "Ch 11: Introduction to Three Dimensional Geometry",
+    "kemh112": "Ch 12: Limits and Derivatives",
+    "kemh113": "Ch 13: Statistics",
+    "kemh114": "Ch 14: Probability",
+    "kemh1a1": "Appendix / Answers (Part I)",
+    "kemh1an": "Answers / Notes (Part I)",
+    "kemh1ps": "Problem Supplement (Part I)",
+    "kemh2a1": "Appendix / Answers (Part II)",
+    "kemh2an": "Answers / Notes (Part II)",
+    "kemh2ps": "Problem Supplement (Part II)",
+    "lemh101": "Ch 1: Relations and Functions",
+    "lemh102": "Ch 2: Inverse Trigonometric Functions",
+    "lemh103": "Ch 3: Matrices",
+    "lemh104": "Ch 4: Determinants",
+    "lemh105": "Ch 5: Continuity and Differentiability",
+    "lemh106": "Ch 6: Applications of Derivatives",
+    "lemh201": "Ch 7: Integrals",
+    "lemh202": "Ch 8: Applications of Integrals",
+    "lemh203": "Ch 9: Differential Equations",
+    "lemh204": "Ch 10: Vector Algebra",
+    "lemh205": "Ch 11: Three Dimensional Geometry",
+    "lemh206": "Ch 12: Linear Programming",
+    "lemh207": "Ch 13: Probability",
+    "lemh1a1": "Appendix / Answers (Part I)",
+    "lemh1an": "Answers / Notes (Part I)",
+    "lemh1ps": "Problem Supplement (Part I)",
+    "lemh2a1": "Appendix / Answers (Part II)",
+    "lemh2an": "Answers / Notes (Part II)",
+    "lemh2ps": "Problem Supplement (Part II)",
+}
+
 BANNER = [
     ' ██████╗ ██╗   ██╗ █████╗ ███╗   ██╗    ██╗   ██╗ █████╗ ███╗   ██╗████████╗██████╗  █████╗ ',
     '██╔════╝ ╚██╗ ██╔╝██╔══██╗████╗  ██║    ╚██╗ ██╔╝██╔══██╗████╗  ██║╚══██╔══╝██╔══██╗██╔══██╗',
@@ -91,116 +209,175 @@ def _read_key() -> str:
         if tty_in is not None:
             tty_in.close()
 
+def _normalize_subject_name(raw: str | None) -> str:
+    if not raw:
+        return ""
+    s = str(raw).strip().replace("_", " ")
+    # Strip trailing part numbers like "Physics I", "Chemistry II", "Part 1"
+    s = re.sub(r"\s+(?:part\s*)?(?:i{1,3}|iv|1|2)$", "", s, flags=re.IGNORECASE).strip()
+    low = s.lower()
+    if low.startswith("phys"):
+        return "Physics"
+    if low.startswith("chem"):
+        return "Chemistry"
+    if low.startswith("math"):
+        return "Mathematics"
+    if low.startswith("bio"):
+        return "Biology"
+    return s.title()
+
+
 def _list_subjects(db_path: Path) -> list[str]:
     db_path = Path(db_path)
-    if not db_path.exists():
-        return []
-    conn = sqlite3.connect(str(db_path))
-    try:
-        for tbl in ("pages", "chunks"):
-            try:
-                rows = conn.execute(
-                    f"SELECT DISTINCT subject FROM {tbl} WHERE subject IS NOT NULL AND TRIM(subject) != '' ORDER BY subject"
-                ).fetchall()
-                if rows:
-                    return [str(r[0]) for r in rows]
-            except sqlite3.Error:
-                continue
-        return []
-    finally:
-        conn.close()
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def _add(val: str | None) -> None:
+        cleaned = _normalize_subject_name(val)
+        if not cleaned or cleaned.lower() == "all":
+            return
+        key = cleaned.lower()
+        if key not in seen:
+            seen.add(key)
+            found.append(cleaned)
+
+    if db_path.exists():
+        conn = sqlite3.connect(str(db_path))
+        try:
+            for tbl in ("pages", "chunks"):
+                try:
+                    rows = conn.execute(
+                        f"SELECT DISTINCT subject FROM {tbl} WHERE subject IS NOT NULL AND TRIM(subject) != '' ORDER BY subject"
+                    ).fetchall()
+                    for (subj,) in rows:
+                        _add(subj)
+                except sqlite3.Error:
+                    continue
+        finally:
+            conn.close()
+
+    project_dir = Path(__file__).resolve().parent
+    for books_dir in (project_dir / "ncert_books", project_dir / "books", project_dir / "pdfs"):
+        if books_dir.is_dir():
+            for child in sorted(books_dir.iterdir()):
+                if child.is_dir() and not child.name.startswith("."):
+                    _add(child.name)
+
+    order = {"physics": 0, "chemistry": 1, "mathematics": 2, "biology": 3}
+    found.sort(key=lambda x: (order.get(x.lower(), 99), x.lower()))
+    return found
+
+def _subject_matches(val: str | None, target: str) -> bool:
+    if not target or target.strip().lower() == "all":
+        return True
+    t = target.strip().lower()
+    v = (val or "").strip().lower().replace("_", " ")
+    if not v:
+        return False
+    if v == t or v.startswith(t + " ") or t.startswith(v + " "):
+        return True
+    aliases = {
+        "physics": ("phys", "keph"),
+        "chemistry": ("chem", "kech"),
+        "mathematics": ("math", "kemh"),
+        "biology": ("bio", "kebo"),
+    }
+    for key, prefixes in aliases.items():
+        if t == key or t.startswith(key):
+            return any(v.startswith(p) for p in prefixes) or key in v
+    return t in v
 
 
 def _list_chapters(db_path: Path, subject: str | None) -> list[tuple[str, int]]:
     db_path = Path(db_path)
-    if not db_path.exists():
-        return []
-    conn = sqlite3.connect(str(db_path))
-    try:
-        # Prefer `pages` table (pdf_filename + page_num)
+    target = (subject or "All").strip()
+    results: list[tuple[str, int]] = []
+    seen: set[str] = set()
+
+    def _add_item(name: str | None, page: int = 1) -> None:
+        if not name:
+            return
+        s = str(name).strip()
+        if not s:
+            return
+        k = s.lower()
+        if k not in seen:
+            seen.add(k)
+            results.append((s, max(1, int(page or 1))))
+
+    if db_path.exists():
+        conn = sqlite3.connect(str(db_path))
         try:
-            if subject and subject.lower() != "all":
-                rows = conn.execute(
-                    "SELECT pdf_filename, MIN(page_num) FROM pages WHERE LOWER(subject) = LOWER(?) AND pdf_filename IS NOT NULL AND TRIM(pdf_filename) != '' GROUP BY pdf_filename ORDER BY MIN(page_num), pdf_filename",
-                    (subject,),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT pdf_filename, MIN(page_num) FROM pages WHERE pdf_filename IS NOT NULL AND TRIM(pdf_filename) != '' GROUP BY pdf_filename ORDER BY MIN(page_num), pdf_filename",
-                    (),
-                ).fetchall()
-            if rows:
-                return [(str(r[0]), int(r[1] or 1)) for r in rows]
-        except sqlite3.Error:
-            pass
+            for sql, use_subj in (
+                (
+                    "SELECT subject, pdf_filename, MIN(page_num) FROM pages WHERE pdf_filename IS NOT NULL AND TRIM(pdf_filename) != '' GROUP BY subject, pdf_filename ORDER BY MIN(page_num), pdf_filename",
+                    True,
+                ),
+                (
+                    "SELECT subject, chapter, MIN(page) FROM chunks WHERE chapter IS NOT NULL AND TRIM(chapter) != '' GROUP BY subject, chapter ORDER BY MIN(page), chapter",
+                    True,
+                ),
+            ):
+                try:
+                    rows = conn.execute(sql).fetchall()
+                    for r_subj, r_item, r_pg in rows:
+                        if not use_subj or _subject_matches(r_subj, target):
+                            _add_item(r_item, r_pg or 1)
+                    if results:
+                        return results
+                except sqlite3.Error:
+                    continue
+        finally:
+            conn.close()
 
-        # Fallback to `chunks` table if present
-        try:
-            if subject and subject.lower() != "all":
-                rows = conn.execute(
-                    "SELECT chapter, MIN(page) FROM chunks WHERE LOWER(subject) = LOWER(?) AND chapter IS NOT NULL AND TRIM(chapter) != '' GROUP BY chapter ORDER BY MIN(page), chapter",
-                    (subject,),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT chapter, MIN(page) FROM chunks WHERE chapter IS NOT NULL AND TRIM(chapter) != '' GROUP BY chapter ORDER BY MIN(page), chapter",
-                    (),
-                ).fetchall()
-            return [(str(r[0]), int(r[1] or 1)) for r in rows]
-        except sqlite3.Error:
-            return []
-    finally:
-        conn.close()
+    # Fallback: scan PDF files on disk if DB has no entries for this subject
+    project_dir = Path(__file__).resolve().parent
+    for books_dir in (project_dir / "ncert_books", project_dir / "books", project_dir / "pdfs"):
+        if not books_dir.is_dir():
+            continue
+        for pdf_file in sorted(books_dir.rglob("*.pdf")):
+            rel_path_str = str(pdf_file.relative_to(project_dir))
+            parent_subj = pdf_file.parent.name if pdf_file.parent != books_dir else ""
+            if _subject_matches(parent_subj, target) or _subject_matches(pdf_file.stem, target):
+                _add_item(rel_path_str, 1)
 
-
-_PUA_RE = re.compile(r"[\uE000-\uF8FF\U000F0000-\U000FFFFD\U00100000-\U0010FFFD]")
-_WORD_MAP = {
-    "ONE": "1", "TWO": "2", "THREE": "3", "FOUR": "4", "FIVE": "5",
-    "SIX": "6", "SEVEN": "7", "EIGHT": "8", "NINE": "9", "TEN": "10",
-}
-_KNOWN_TITLES = {
-    "keph101": "Ch 1: Units and Measurements",
-    "keph102": "Ch 2: Motion in a Straight Line",
-    "keph103": "Ch 3: Motion in a Plane",
-    "keph104": "Ch 4: Laws of Motion",
-    "keph105": "Ch 5: Work, Energy and Power",
-    "keph106": "Ch 6: System of Particles and Rotational Motion",
-    "keph107": "Ch 7: Gravitation",
-    "keph201": "Ch 8: Mechanical Properties of Solids",
-    "keph202": "Ch 9: Mechanical Properties of Fluids",
-    "keph203": "Ch 10: Thermal Properties of Matter",
-    "keph204": "Ch 11: Thermodynamics",
-    "keph205": "Ch 12: Kinetic Theory",
-    "keph206": "Ch 13: Oscillations",
-    "keph207": "Ch 14: Waves",
-    "keph1a1": "Appendix / Answers (Part I)",
-    "keph1an": "Answers / Notes (Part I)",
-    "keph1ps": "Problem Supplement / Summary",
-}
-
+    return results
 
 def _local_clean_text(t: str) -> str:
     return " ".join(_PUA_RE.sub(" ", t or "").split())
 
-def _clean_chapter_label(pdf_filename: str, page_text: str | None) -> str:
-    stem = Path(pdf_filename).stem.lower()
-    if stem in _KNOWN_TITLES:
-        return _KNOWN_TITLES[stem]
-    if isinstance(page_text, str) and page_text.strip():
-        cleaned = _local_clean_text(_PUA_RE.sub(" ", page_text))
-        m = re.search(r"\bCHAPTER\s+(ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|\d+)\b(?:\s+([A-Z][A-Za-z0-9 ,\-]{2,48}))?", cleaned, re.IGNORECASE)
-        if m:
-            num = _WORD_MAP.get(m.group(1).upper(), m.group(1))
-            raw_title = (m.group(2) or "").strip()
-            raw_title = re.sub(r"\s+\d+$", "", raw_title)
-            raw_title = re.split(r"\s+(?:1\.1|2\.1|3\.1|4\.1|5\.1|6\.1|7\.1|LEARNING OBJECTIVES|SUMMARY|EXERCISES)\b", raw_title, maxsplit=1)[0].strip(" ,-")
-            words = raw_title.split()
-            if len(words) > 6 and words[-1].isupper() and len(words[-1]) <= 3:
-                raw_title = " ".join(words[:-1])
-            title_cased = raw_title.title() if raw_title.isupper() else raw_title
-            return f"Ch {num}: {title_cased}" if title_cased else f"Chapter {num}"
-    return Path(pdf_filename).stem
+def _clean_chapter_label(raw_name: str | None, page_num: int = 1) -> str:
+    if not raw_name:
+        return f"Untitled Section (p.{max(1, int(page_num or 1))})"
+    text = str(raw_name).strip()
+    stem = Path(text).stem.strip().lower()
+    known = globals().get("_KNOWN_TITLES") or {}
+    if stem in known:
+        return known[stem]
 
+    cleaned = re.sub(r"\.pdf$", "", text, flags=re.IGNORECASE)
+    cleaned = Path(cleaned).name
+    cleaned = re.sub(r"[_\-]+", " ", cleaned).strip()
+
+    m_ch = re.match(r"^(?:ch(?:apter)?\s*)0*(\d{1,2})[\s:._\-]+(.+)$", cleaned, flags=re.IGNORECASE)
+    if m_ch:
+        ch_no = int(m_ch.group(1))
+        ch_title = re.sub(r"\s+", " ", m_ch.group(2)).strip().title()
+        return f"Ch {ch_no}: {ch_title}"
+
+    m_num = re.match(r"^0*(\d{1,2})[\s:._\-]+([A-Za-z].+)$", cleaned)
+    if m_num:
+        ch_no = int(m_num.group(1))
+        ch_title = re.sub(r"\s+", " ", m_num.group(2)).strip().title()
+        return f"Ch {ch_no}: {ch_title}"
+
+    extracted = _extract_pdf_heading_title(text)
+    if extracted:
+        return extracted
+
+    if cleaned:
+        return re.sub(r"\s+", " ", cleaned).title()
+    return f"{stem} (p.{max(1, int(page_num or 1))})"
 
 def _find_pdf_file(base_dir: Path, chapter_or_pdf: str | None) -> Path | None:
     if not chapter_or_pdf:
@@ -362,9 +539,10 @@ def _draw_menu(
 
 def _select_from_list(
     title: str,
-    subtitle: str,
-    labels: list[str],
-    footer_hint: str = "[j/k or Up/Down] Move  [/] Jump Search  [Enter] Select  [q/Esc] Back",
+    subtitle: str = "",
+    labels: list[str] | None = None,
+    footer_hint: str = "",
+    disabled_indices: set[int] | None = None,
 ) -> int | None:
     if not labels:
         return None
@@ -429,14 +607,95 @@ def _select_from_list(
                 return filtered[cursor][0]
 
 
-def _prompt_direct_topic(db_path: Path) -> None:
+def _subject_tag_matches(row_subj: str | None, target_subj: str | None) -> bool:
+    if not target_subj or target_subj.strip().lower() == "all":
+        return True
+    t = target_subj.strip().lower()
+    r = (row_subj or "").strip().lower().replace("_", " ")
+    if not r:
+        return False
+    if r == t or r.startswith(t + " ") or t.startswith(r + " "):
+        return True
+    groups = {
+        "physics": ("phys", "keph", "leph"),
+        "chemistry": ("chem", "kech", "lech"),
+        "maths": ("math", "kemh", "lemh"),
+        "biology": ("bio", "kebo", "lebo"),
+    }
+    for base, prefixes in groups.items():
+        if t == base or t.startswith(base):
+            return any(r.startswith(p) or f"/{p}" in r for p in prefixes) or base in r
+    return t in r
+
+
+def _search_db_by_subject(db_path: Path, query: str, subject: str | None, limit: int = 5) -> dict:
     db_path = Path(db_path)
-    sys.stdout.write("\x1b[2J\x1b[H\n")
-    for b_line in BANNER:
-        sys.stdout.write(f"  \x1b[1;36m{b_line}\x1b[0m\n")
-    sys.stdout.write("\n  \x1b[1;35mDIRECT TOPIC & FORMULA SEARCH\x1b[0m\n")
-    sys.stdout.write("  \x1b[2;37mType a topic or formula and press Enter (blank + Enter to return)\x1b[0m\n\n")
-    sys.stdout.flush()
+    terms = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", query or "") if len(w) >= 2]
+    if not db_path.exists() or not terms:
+        return {"summary": "", "formulas": [], "references": []}
+
+    conn = sqlite3.connect(str(db_path))
+    refs = []
+    snippets = []
+    formulas = []
+    seen_refs = set()
+
+    try:
+        # Check pages table if present
+        try:
+            cols = [c[1] for c in conn.execute("PRAGMA table_info(pages)").fetchall()]
+            if cols:
+                has_subj = "subject" in cols
+                has_pdf = "pdf_filename" in cols
+                has_pg = "page_num" in cols
+                has_txt = "text" in cols or "content" in cols
+                txt_col = "text" if "text" in cols else ("content" if "content" in cols else None)
+                if has_pdf and txt_col:
+                    subj_sql = "subject" if has_subj else "''"
+                    pg_sql = "page_num" if has_pg else "1"
+                    rows = conn.execute(
+                        f"SELECT {subj_sql}, pdf_filename, {pg_sql}, {txt_col} FROM pages WHERE {txt_col} IS NOT NULL"
+                    ).fetchall()
+                    scored = []
+                    for r_subj, r_pdf, r_pg, r_txt in rows:
+                        if not _subject_tag_matches(r_subj, subject):
+                            continue
+                        low_txt = (r_txt or "").lower()
+                        score = sum(low_txt.count(t) for t in terms)
+                        if score > 0:
+                            scored.append((score, r_subj or subject or "General", r_pdf, int(r_pg or 1), r_txt or ""))
+                    scored.sort(key=lambda x: x[0], reverse=True)
+                    for _, r_subj, r_pdf, r_pg, r_txt in scored[:limit]:
+                        key = (str(r_pdf), int(r_pg))
+                        if key not in seen_refs:
+                            seen_refs.add(key)
+                            refs.append({
+                                "subject": r_subj,
+                                "pdf_filename": r_pdf,
+                                "page_num": r_pg,
+                            })
+                        for line in r_txt.splitlines():
+                            s_line = re.sub(r"\s+", " ", line).strip()
+                            if any(t in s_line.lower() for t in terms):
+                                if any(sym in s_line for sym in ("=", "Δ", "∆", "→", "⇌", "K_", "pH", "mol")) and len(s_line) < 120:
+                                    if s_line not in formulas and len(formulas) < 8:
+                                        formulas.append(s_line)
+                                if len(snippets) < 4 and len(s_line) >= 25:
+                                    snippets.append(s_line)
+        except sqlite3.Error:
+            pass
+    finally:
+        conn.close()
+
+    summary = " ".join(snippets[:3]) if snippets else f"Filtered search for '{query}' in {subject or 'All'}."
+    return {"summary": summary, "formulas": formulas, "references": refs}
+
+def _prompt_direct_topic(db_path: Path, default_subject: str = "All") -> None:
+    db_path = Path(db_path)
+    project_dir = Path(__file__).resolve().parent
+    subjects = ["All"] + _list_subjects(db_path)
+    wanted_default = (default_subject or "All").strip().lower()
+    subj_idx = next((i for i, s in enumerate(subjects) if s.lower() == wanted_default), 0)
 
     tty_io = None
     try:
@@ -446,36 +705,120 @@ def _prompt_direct_topic(db_path: Path) -> None:
             tty_io = open("/dev/tty", "r+", encoding="utf-8", errors="ignore")
             in_s = tty_io
 
-        # Ensure normal canonical echo mode while typing the topic
-        try:
-            fd = in_s.fileno()
-            attrs = termios.tcgetattr(fd)
-            attrs[3] = attrs[3] | termios.ICANON | termios.ECHO
-            termios.tcsetattr(fd, termios.TCSADRAIN, attrs)
-            termios.tcflush(fd, termios.TCIFLUSH)
-        except (OSError, termios.error):
-            pass
+        while True:
+            current_subj = subjects[subj_idx]
+            sys.stdout.write("\x1b[2J\x1b[H\n")
+            for b_line in BANNER:
+                sys.stdout.write(f"  \x1b[1;36m{b_line}\x1b[0m\n")
+            sys.stdout.write("\n  \x1b[1;35mDIRECT TOPIC & FORMULA SEARCH\x1b[0m\n")
+            sys.stdout.write(
+                f"  \x1b[2;37mActive Subject: \x1b[1;33m{current_subj}\x1b[0m  "
+                f"\x1b[2;37m(:s or :s <Subject> to switch, blank + Enter to return)\x1b[0m\n\n"
+            )
+            sys.stdout.flush()
 
-        sys.stdout.write("  Topic > ")
-        sys.stdout.flush()
-        topic = in_s.readline()
-        if not topic:
-            return
-        topic = topic.strip()
-        if not topic:
-            return
+            try:
+                fd = in_s.fileno()
+                attrs = termios.tcgetattr(fd)
+                attrs[3] = attrs[3] | termios.ICANON | termios.ECHO
+                termios.tcsetattr(fd, termios.TCSADRAIN, attrs)
+                termios.tcflush(fd, termios.TCIFLUSH)
+            except (OSError, termios.error):
+                pass
 
-        cmd = [sys.executable, "main.py"]
-        if True and db_path.exists():
-            cmd += ["--db", str(db_path)]
-        if False:
-            cmd += ["--query", topic]
-        if False:
-            cmd += ["--auto-open"]
+            sys.stdout.write(f"  [{current_subj}] Topic > ")
+            sys.stdout.flush()
+            raw_line = in_s.readline()
+            if not raw_line:
+                return
+            topic = raw_line.strip()
+            if not topic:
+                return
 
-        res = subprocess.run(cmd, stdin=in_s, check=False)
-        if res.returncode != 0:
-            sys.stdout.write(f"\n[Search exited with code {res.returncode}] Press Enter to return...\n")
+            if topic.lower() in (":s", "s", "/s"):
+                subj_idx = (subj_idx + 1) % len(subjects)
+                continue
+
+            m_subj = re.match(r"^:s\s+(.+)$", topic, flags=re.I)
+            if m_subj:
+                wanted = m_subj.group(1).strip().lower()
+                matched_i = next(
+                    (i for i, s in enumerate(subjects) if s.lower() == wanted or s.lower().startswith(wanted)),
+                    None,
+                )
+                if matched_i is not None:
+                    subj_idx = matched_i
+                else:
+                    subj_idx = (subj_idx + 1) % len(subjects)
+                continue
+
+            sys.stdout.write(f"\n  \x1b[1;33mSearching {current_subj} NCERT database...\x1b[0m\n\n")
+            sys.stdout.flush()
+
+            res = {"summary": "", "formulas": [], "references": []}
+            try:
+                from solver import format_pdf_display_name, solve_doubt
+                raw_res = solve_doubt(topic, subject=current_subj, limit=4, db_path=str(db_path)) or {}
+                filtered_refs = []
+                for r in (raw_res.get("references") or []):
+                    r_subj = r.get("subject") or ""
+                    if _subject_tag_matches(r_subj, current_subj):
+                        filtered_refs.append(r)
+                res = {
+                    "summary": raw_res.get("summary") or "",
+                    "formulas": raw_res.get("formulas") or [],
+                    "references": filtered_refs,
+                }
+            except Exception:
+                format_pdf_display_name = lambda pdf, book="": _clean_chapter_label(pdf or book, 1)
+
+            if not res["references"]:
+                db_res = _search_db_by_subject(db_path, topic, current_subj, limit=4)
+                if db_res["references"]:
+                    res = db_res
+                elif not res["summary"]:
+                    res["summary"] = f"No matches found for '{topic}' under {current_subj}."
+
+            sys.stdout.write("  \x1b[1;32mSummary:\x1b[0m\n")
+            for s_line in (res.get("summary") or "").splitlines():
+                for wrapped in re.findall(r".{1,78}(?:\s+|$)", s_line.strip()) or [s_line.strip()]:
+                    if wrapped.strip():
+                        sys.stdout.write(f"    {wrapped.strip()}\n")
+
+            formulas = res.get("formulas") or []
+            if formulas:
+                sys.stdout.write("\n  \x1b[1;36mKey Formulas / Equations:\x1b[0m\n")
+                for eq in formulas:
+                    sys.stdout.write(f"    • {eq}\n")
+
+            refs = res.get("references") or []
+            if refs:
+                sys.stdout.write(f"\n  \x1b[1;35mMatched Sources ({current_subj}):\x1b[0m\n")
+                for idx, ref in enumerate(refs, 1):
+                    disp = ref.get("display_name") or format_pdf_display_name(
+                        ref.get("pdf_filename"), ref.get("book_name") or ""
+                    )
+                    pg = ref.get("page_num") or 1
+                    r_subj = ref.get("subject") or current_subj
+                    sys.stdout.write(f"    [{idx}] [{r_subj}] {disp} — p.{pg}\n")
+
+                top_ref = refs[0]
+                pdf_file = top_ref.get("pdf_filename")
+                pg_num = max(1, int(top_ref.get("page_num") or 1))
+                pdf_path = _find_pdf_file(project_dir, pdf_file)
+                if pdf_path and pdf_path.is_file():
+                    try:
+                        subprocess.Popen(
+                            ["zathura", str(pdf_path), "-P", str(pg_num)],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            start_new_session=True,
+                        )
+                        sys.stdout.write(f"\n  \x1b[2;37m[viewer] Opened {pdf_path.name} at p.{pg_num}\x1b[0m\n")
+                    except FileNotFoundError:
+                        pass
+
+            sys.stdout.write("\n  \x1b[2mPress Enter to search again (or blank Enter on prompt to return)...\x1b[0m ")
             sys.stdout.flush()
             in_s.readline()
     except (EOFError, KeyboardInterrupt):
@@ -484,57 +827,205 @@ def _prompt_direct_topic(db_path: Path) -> None:
         if tty_io is not None:
             tty_io.close()
 
-def _browse_chapters(db_path: Path, subject: str | None) -> None:
-    chapters = _list_chapters(db_path, subject)
+def _detect_book_part(item_name: str | None) -> int | None:
+    if not item_name:
+        return None
+    s = str(item_name).strip().lower()
+    stem = Path(s).stem.lower()
+
+    # Check folder/path hints first (e.g., part_1 / part_i / book_1 / part_2 / part_ii / book_2)
+    if re.search(r"(?:^|[/\_\-\s])(?:part|book|vol)[_\-\s]*(?:1|i)(?:$|[/\_\-\s])", s):
+        return 1
+    if re.search(r"(?:^|[/\_\-\s])(?:part|book|vol)[_\-\s]*(?:2|ii)(?:$|[/\_\-\s])", s):
+        return 2
+
+    # Check NCERT 4-letter + 3-char stem codes (e.g., keph101, kech203, kemh101, 1an, 2ps)
+    m = re.search(r"[a-z]{3,6}([12])(?:\d{2}|a\d|an|ps)$", stem)
+    if m:
+        return int(m.group(1))
+    return None
+
+def _extract_pdf_heading_title(raw_name: str | None) -> str | None:
+    if not raw_name:
+        return None
+    project_dir = Path(__file__).resolve().parent
+    candidate = Path(raw_name)
+    pdf_path = candidate if candidate.is_absolute() else (project_dir / candidate)
+    if not pdf_path.is_file():
+        matches = list(project_dir.rglob(Path(raw_name).name))
+        if not matches:
+            return None
+        pdf_path = matches[0]
+
+    # Try pypdf / fitz if available, else lightweight text scan
+    first_page_text = ""
+    try:
+        import fitz  # PyMuPDF
+        doc = fitz.open(str(pdf_path))
+        if len(doc) > 0:
+            first_page_text = doc[0].get_text("text") or ""
+        doc.close()
+    except Exception:
+        pass
+
+    if not first_page_text:
+        try:
+            from pypdf import PdfReader
+            reader = PdfReader(str(pdf_path))
+            if reader.pages:
+                first_page_text = reader.pages[0].extract_text() or ""
+        except Exception:
+            pass
+
+    if not first_page_text:
+        return None
+
+    lines = [re.sub(r"\s+", " ", ln).strip() for ln in first_page_text.splitlines()]
+    lines = [ln for ln in lines if len(ln) >= 3 and not ln.lower().startswith(("ncert", "rationalised", "chapter", "unit "))]
+
+    ch_match = re.search(r"(?:CHAPTER|UNIT)\s*(\d{1,2})\s*[:.\-–—]?\s*([A-Z][A-Za-z0-9 ,():\-–—]{2,70})", first_page_text, flags=re.IGNORECASE)
+    if ch_match:
+        c_num = int(ch_match.group(1))
+        c_tit = re.sub(r"\s+", " ", ch_match.group(2)).strip().title()
+        return f"Ch {c_num}: {c_tit}"
+
+    if lines:
+        head = lines[0][:70]
+        return head.title() if head.isupper() else head
+    return None
+
+
+def _chapter_sort_key(item_name: str) -> tuple[int, int, int, str]:
+    part = _detect_book_part(item_name) or 9
+    stem = Path(item_name).stem.lower()
+    known = globals().get("_KNOWN_TITLES") or {}
+    label = known.get(stem, "")
+    m_ch = re.search(r"\bCh\s+(\d+)\b", label)
+    if m_ch:
+        return (part, 0, int(m_ch.group(1)), stem)
+    m_num = re.search(r"(\d+)(?!.*\d)", stem)
+    if m_num:
+        return (part, 1, int(m_num.group(1)), stem)
+    if "a1" in stem or "appendix" in stem:
+        return (part, 2, 1, stem)
+    if "an" in stem or "answer" in stem:
+        return (part, 2, 2, stem)
+    if "ps" in stem or "supplement" in stem:
+        return (part, 2, 3, stem)
+    return (part, 3, 999, stem)
+
+def _browse_chapters(db_path: Path, subject: str | None = None) -> None:
+    db_path = Path(db_path)
+    chapters = _list_chapters(db_path, subject=subject)
+
     if not chapters:
-        return
-    labels = [_clean_chapter_label(ch, pg) for ch, pg in chapters]
-    heading = f"{subject.upper()} CHAPTERS" if subject else "ALL SUBJECTS — CHAPTERS"
-    while True:
-        pick = _select_from_list(
-            title=heading,
-            subtitle=f"DB: {db_path.name}  |  Select chapter to open in Zathura",
-            labels=labels,
+        sys.stdout.write("\x1b[2J\x1b[H\n")
+        for b_line in BANNER:
+            sys.stdout.write(f"  \x1b[1;36m{b_line}\x1b[0m\n")
+        subj_label = subject or "All Subjects"
+        sys.stdout.write(
+            f"\n  \x1b[1;33mNo chapters found yet for {subj_label} in ncert.db or ncert_books/.\x1b[0m\n"
+            f"  \x1b[2;37mPut PDFs inside ncert_books/ and index them in ncert.db so they show up here.\x1b[0m\n\n"
+            f"  Press Enter to return to Gyan Yantra... "
         )
-        if pick is None:
+        sys.stdout.flush()
+        try:
+            if sys.stdin.isatty():
+                sys.stdin.readline()
+            else:
+                with open("/dev/tty", "r", encoding="utf-8", errors="ignore") as tf:
+                    tf.readline()
+        except Exception:
+            pass
+        return
+
+    chapters = sorted(chapters, key=lambda item: _chapter_sort_key(item[0]))
+    raw_labels = [_clean_chapter_label(ch, pg) for ch, pg in chapters]
+
+    display_labels: list[str] = []
+    mapped_chapters: list[tuple[str, int] | None] = []
+    disabled_rows: set[int] = set()
+    seen_part1 = False
+    inserted_part2_sep = False
+
+    for (ch_name, pg_num), lbl in zip(chapters, raw_labels):
+        part_num = _detect_book_part(ch_name)
+        if part_num == 1:
+            seen_part1 = True
+        elif part_num == 2 and seen_part1 and not inserted_part2_sep:
+            row_idx = len(display_labels)
+            display_labels.append("  ── Part II ──")
+            mapped_chapters.append(None)
+            disabled_rows.add(row_idx)
+            inserted_part2_sep = True
+
+        display_labels.append(lbl)
+        mapped_chapters.append((ch_name, pg_num))
+
+    title = f"{subject.upper()} CHAPTERS" if subject else "ALL SUBJECTS — CHAPTERS"
+
+    while True:
+        choice = _select_from_list(
+            title=title,
+            subtitle=f"DB: {db_path.name}  |  Pick a chapter to open its PDF page",
+            labels=display_labels,
+            footer_hint="[j/k or Up/Down] Move  [/] Jump Search  [Enter] Select  [q/Esc] Back",
+            disabled_indices=disabled_rows,
+        )
+        if choice is None:
             return
-        ch_name, pg_num = chapters[pick]
-        _open_in_viewer(db_path, subject, ch_name, pg_num)
+        picked = mapped_chapters[choice]
+        if picked is None:
+            continue
+        ch_name, pg_num = picked
+        _open_in_viewer(db_path, subject=subject, chapter=ch_name, page=pg_num)
+
+def _choose_subject(db_path: Path, current: str) -> str:
+    options = ["All"] + _list_subjects(db_path)
+    idx = _select_from_list(
+        title="SELECT SUBJECT",
+        subtitle=f"Current Subject: {current}  |  Pick which subject you want to study right now",
+        labels=options,
+        footer_hint="[j/k or Up/Down] Move  [Enter] Confirm Subject  [q] Back",
+    )
+    if idx is None:
+        return current
+    return options[idx]
 
 
 def run_menu(db_path: Path = DEFAULT_DB_PATH) -> None:
-    subjects = _list_subjects(db_path)
+    db_path = Path(db_path)
+    active_subject = "All"
 
     while True:
+        browse_lbl = "Browse All Chapters" if active_subject == "All" else f"Browse {active_subject} Chapters"
         hub_items = [
-            "NCERT Doubt Solver (Interactive CLI)",
-            "Direct Topic & Formula Search",
-            "Browse All Chapters",
-        ] + [f"Subject: {s}" for s in subjects]
+            f"Subject: {active_subject}  [Change Subject]",
+            f"NCERT Doubt Solver ({active_subject})",
+            f"Direct Topic & Formula Search ({active_subject})",
+            browse_lbl,
+        ]
 
         choice = _select_from_list(
             title="GYAN YANTRA — MAIN HUB",
-            subtitle=f"Class 11 Exhibition  |  DB: {db_path.name}  |  Offline NCERT Workbench",
+            subtitle=f"Class 11 Exhibition  |  Active Subject: {active_subject}  |  DB: {db_path.name}",
             labels=hub_items,
-            footer_hint="[j/k or Up/Down] Move  [/] Jump Search  [Enter] Open  [q/Esc] Exit",
+            footer_hint="[j/k or Up/Down] Move  [/] Jump Search  [Enter] Open  [q] Exit",
         )
 
-        # Pressing q or Esc on the main Gyan Yantra hub exits cleanly
         if choice is None:
             sys.stdout.write("\x1b[2J\x1b[H")
             sys.stdout.flush()
             return
 
         if choice == 0:
-            _launch_doubt_solver(db_path, subject="All")
+            active_subject = _choose_subject(db_path, active_subject)
         elif choice == 1:
-            _prompt_direct_topic(db_path)
+            _launch_doubt_solver(db_path, subject=active_subject)
         elif choice == 2:
-            _browse_chapters(db_path, subject=None)
-        else:
-            subj = subjects[choice - 3]
-            _browse_chapters(db_path, subject=subj)
-
+            _prompt_direct_topic(db_path, default_subject=active_subject)
+        elif choice == 3:
+            _browse_chapters(db_path, subject=None if active_subject == "All" else active_subject)
 
 if __name__ == "__main__":
     try:

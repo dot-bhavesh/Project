@@ -217,3 +217,50 @@ if __name__ == "__main__":
     finally:
         if os.path.exists(temp_db_path):
             os.remove(temp_db_path)
+
+
+_SEARCH_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+_SEARCH_STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
+    "how", "in", "into", "is", "it", "of", "on", "or", "that", "the",
+    "this", "to", "what", "when", "where", "which", "with", "find",
+    "show", "explain", "define", "derive", "give", "tell", "me",
+}
+_SEARCH_TYPO_MAP = {
+    "dimention": "dimension",
+    "dimentions": "dimensions",
+    "dimenson": "dimension",
+    "veloctiy": "velocity",
+    "velocitiy": "velocity",
+    "aceleration": "acceleration",
+    "accelaration": "acceleration",
+    "formla": "formula",
+    "formular": "formula",
+    "eqaution": "equation",
+    "equaton": "equation",
+    "projecitle": "projectile",
+    "projectle": "projectile",
+    "momenutm": "momentum",
+    "momemtum": "momentum",
+    "thermdynamics": "thermodynamics",
+    "gravitaion": "gravitation",
+    "oscilations": "oscillations",
+    "chemisty": "chemistry",
+    "phyics": "physics",
+}
+
+
+def normalize_typos(query: str) -> str:
+    if not query:
+        return ""
+    fixed = [_SEARCH_TYPO_MAP.get(tok.lower(), tok.lower()) for tok in _SEARCH_TOKEN_RE.findall(query)]
+    return " ".join(fixed)
+
+
+def _extract_meaningful_tokens(query: str) -> list[str]:
+    norm = normalize_typos(query)
+    if not norm:
+        return []
+    toks = _SEARCH_TOKEN_RE.findall(norm)
+    filtered = [t for t in toks if len(t) > 1 and t.lower() not in _SEARCH_STOPWORDS]
+    return list(dict.fromkeys(filtered if filtered else toks))
