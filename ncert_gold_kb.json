@@ -56,6 +56,22 @@
         "K_max = hν - φ0",
         "φ0 = hν0"
       ]
+    },
+    "newton laws": {
+      "summary": "Newton's three laws of motion describe how forces affect the motion of bodies: inertia and equilibrium, F = ma (rate of change of momentum), and equal and opposite action-reaction pairs.",
+      "formulas": [
+        "1st Law: F_net = 0  <=>  a = 0 (constant velocity or rest)",
+        "2nd Law: F_net = dp/dt = m * a",
+        "3rd Law: F_AB = -F_BA"
+      ]
+    },
+    "work energy power": {
+      "summary": "Work is force displacement along the direction of force; kinetic energy is energy due to motion; potential energy is stored energy due to position/configuration; power is the rate of doing work.",
+      "formulas": [
+        "W = F · d = F * d * cos(θ)",
+        "KE = (1/2) * m * v^2",
+        "P = dW/dt = F · v"
+      ]
     }
   },
   "Chemistry": {
@@ -119,6 +135,14 @@
         "Oxidation: loss of e- / increase in oxidation number",
         "Reduction: gain of e- / decrease in oxidation number"
       ]
+    },
+    "mole concept": {
+      "summary": "One mole is the amount of substance containing as many elementary entities (atoms, molecules, ions) as there are atoms in exactly 12 g of carbon-12 (Avogadro's number).",
+      "formulas": [
+        "n = given mass (m) / molar mass (M)",
+        "N = n * N_A   (N_A ≈ 6.022 × 10^23 mol^-1)",
+        "At STP (ideal gas): V = n * 22.4 L (or 22.7 L per IUPAC)"
+      ]
     }
   },
   "Maths": {
@@ -130,10 +154,11 @@
       ]
     },
     "derivative": {
-      "summary": "The derivative of a function f(x) with respect to x measures the instantaneous rate of change of the function and geometrically represents the slope of the tangent to the curve at that point.",
+      "summary": "The derivative of a function f at a point x measures the instantaneous rate of change of f(x) with respect to x (the slope of the tangent line).",
       "formulas": [
-        "f'(x) = lim(h->0) [f(x+h) - f(x)] / h",
-        "d/dx (x^n) = n * x^(n-1)"
+        "f'(x) = lim(h->0) [f(x + h) - f(x)] / h",
+        "d/dx (x^n) = n * x^(n-1)",
+        "d/dx (sin x) = cos x,  d/dx (cos x) = -sin x"
       ]
     },
     "binomial theorem": {
@@ -154,6 +179,30 @@
       "summary": "Bayes' theorem describes the probability of an event based on prior knowledge of conditions related to the event, updating conditional probabilities when new evidence is known.",
       "formulas": [
         "P(E_i | A) = [P(E_i) P(A | E_i)] / Σ [P(E_j) P(A | E_j)]"
+      ]
+    },
+    "set": {
+      "summary": "A set is a well-defined collection of distinct objects (elements), usually denoted by capital letters like A, B, C and written in roster form with braces { } or set-builder form.",
+      "formulas": [
+        "Roster form: V = {a, e, i, o, u}",
+        "Set-builder form: {x : x has property P(x)}",
+        "A ⊆ B  <=>  every element of A is in B"
+      ]
+    },
+    "relation": {
+      "summary": "A relation R from a non-empty set A to a non-empty set B is a subset of the Cartesian product A × B, determined by a rule or condition relating elements of A to B.",
+      "formulas": [
+        "R ⊆ A × B",
+        "Domain(R) = {a ∈ A : (a, b) ∈ R for some b ∈ B}",
+        "Range(R) = {b ∈ B : (a, b) ∈ R for some a ∈ A}"
+      ]
+    },
+    "limit": {
+      "summary": "The limit of a function f(x) as x approaches a value 'a' is the value that f(x) gets arbitrarily close to as x comes closer to 'a' from either side.",
+      "formulas": [
+        "lim(x->a) f(x) = L  iff  LHL = RHL = L",
+        "lim(x->a) (x^n - a^n) / (x - a) = n * a^(n-1)",
+        "lim(x->0) (sin x) / x = 1"
       ]
     }
   }

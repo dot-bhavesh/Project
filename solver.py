@@ -1,3 +1,5 @@
+
+
 from __future__ import annotations
 
 import os
@@ -7,6 +9,28 @@ from pathlib import Path
 from typing import Any
 
 from search_engine import DEFAULT_DB_PATH, _extract_meaningful_tokens, normalize_typos, search_ncert
+
+def _gyan_center(text: str, width: int | None = None) -> str:
+    import shutil
+    cols = width or shutil.get_terminal_size((88, 24)).columns
+    lines_out = []
+    for ln in str(text).splitlines():
+        if len(ln) >= cols:
+            lines_out.append(ln)
+        else:
+            pad = max(0, (cols - len(ln)) // 2)
+            lines_out.append((" " * pad) + ln)
+    print(_gyan_center(NCERT_DOUBT_BANNER.strip('\n')))
+    return "\n".join(lines_out)
+
+NCERT_DOUBT_BANNER = """\
+ _   _  ____ _____ ____  _____     ____   ___  _   _ ____ _____ 
+| \ | |/ ___| ____|  _ \|_   _|   |  _ \ / _ \| | | | __ )_   _|
+|  \| | |   |  _| | |_) | | |     | | | | | | | | | |  _ \ | |  
+| |\  | |___| |___|  _ <  | |     | |_| | |_| | |_| | |_) || |  
+|_| \_|\____|_____|_| \_\ |_|     |____/ \___/ \___/|____/ |_|  
+"""
+
 
 def _clean_ncert_text(raw: str) -> str:
     if not raw:

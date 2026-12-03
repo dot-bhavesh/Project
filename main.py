@@ -1,15 +1,55 @@
 from __future__ import annotations
-from solver import format_pdf_display_name
-import argparse, sqlite3, sys, textwrap
+
+import argparse
+import difflib
+import re
+import shutil
+import sqlite3
+import sys
+import textwrap
 from pathlib import Path
 from typing import Any
-from search_engine import DEFAULT_DB_PATH
-from menu import run_yazi_menu
-from solver import solve_doubt
-from viewer import DEFAULT_BOOKS_DIR, ViewerError, open_pdf_page
-import difflib
 
-import re
+from menu import run_yazi_menu
+from search_engine import DEFAULT_DB_PATH
+from solver import format_pdf_display_name, solve_doubt
+from viewer import DEFAULT_BOOKS_DIR, ViewerError, open_pdf_page
+
+
+class Colors:
+    def __init__(self, enabled: bool = True) -> None:
+        self.enabled = enabled
+
+    def _w(self, code: str, text: str) -> str:
+        if not self.enabled:
+            return text
+        return f"\033[{code}m{text}\033[0m"
+
+    def bold(self, text: str) -> str:
+        return self._w("1", text)
+
+    def dim(self, text: str) -> str:
+        return self._w("2", text)
+
+    def cyan(self, text: str) -> str:
+        return self._w("36", text)
+
+    def green(self, text: str) -> str:
+        return self._w("32", text)
+
+    def yellow(self, text: str) -> str:
+        return self._w("33", text)
+
+    def red(self, text: str) -> str:
+        return self._w("31", text)
+
+
+def _clear_screen() -> None:
+    if sys.stdout.isatty():
+        sys.stdout.write("\033[2J\033[H")
+        sys.stdout.flush()
+
+
 def _norm_subj_name(raw: str | None) -> str:
     if not raw:
         return "All"
@@ -27,6 +67,7 @@ def _norm_subj_name(raw: str | None) -> str:
         return "Biology"
     return str(raw).strip().title()
 
+
 def _normalize_subject_fuzzy(raw: str | None) -> str:
     if not raw:
         return "All"
@@ -43,14 +84,15 @@ def _normalize_subject_fuzzy(raw: str | None) -> str:
     if first.startswith(("phys", "keph", "leph")):
         return "Physics"
     if first.startswith(("math", "kemh", "lemh")):
-        return "Mathematics"
+        return "Maths"
     if first.startswith(("bio", "kebo", "lebo")):
         return "Biology"
 
     candidates = {
         "chemistry": "Chemistry",
         "physics": "Physics",
-        "mathematics": "Mathematics",
+        "mathematics": "Maths",
+        "maths": "Maths",
         "biology": "Biology",
         "all": "All",
     }
@@ -59,131 +101,75 @@ def _normalize_subject_fuzzy(raw: str | None) -> str:
         return candidates[match[0]]
     return str(raw).strip().title()
 
-def _canon_subj(val: str | None) -> str:
-    if not val:
-        return "All"
-    s = "".join(ch if ch.isalnum() or ch.isspace() else " " for ch in str(val).strip().lower())
-    s = " ".join(s.split())
-    if not s or s in ("all", "any", "everything"):
-        return "All"
-    for prefix in ("switch to ", "switch ", "change subject to ", "change to ", "change ", "subject ", "subj "):
-        if s.startswith(prefix):
-            s = s[len(prefix):].strip()
-    if s.startswith(("chem", "kech", "lech")):
-        return "Chemistry"
-    if s.startswith(("phys", "keph", "leph")):
-        return "Physics"
-    if s.startswith(("math", "kemh", "lemh")):
-        return "Mathematics"
-    if s.startswith(("bio", "kebo", "lebo")):
-        return "Biology"
-    return str(val).strip()
 
-def _detect_friendly_subject(text: str) -> str | None:
-    if not text:
-        return None
-    low = " ".join("".join(ch if ch.isalnum() or ch.isspace() else " " for ch in text.strip().lower()).split())
-    if not low:
-        return None
-
-    for prefix in ("switch to ", "switch ", "change subject to ", "change to ", "change ", "subject ", "subj ", "set subject to "):
-        if low.startswith(prefix):
-            low = low[len(prefix):].strip()
-            break
-
-    if low in ("all", "all subjects", "everything", "any"):
-        return "All"
-    if low.startswith(("chem", "kech", "lech")):
-        return "Chemistry"
-    if low.startswith(("phys", "keph", "leph")):
-        return "Physics"
-    if low.startswith(("math", "kemh", "lemh")):
-        return "Mathematics"
-    if low.startswith(("bio", "kebo", "lebo")):
-        return "Biology"
-    return None
+def _center_plain(txt: str, cols: int) -> str:
+    if len(txt) >= cols:
+        return txt
+    return (" " * ((cols - len(txt)) // 2)) + txt
 
 
-def _print_kid_help(current_subject: str) -> None:
-    print("\n  Easy ways to use Gyan Yantra:")
-    print("  • Ask a question or topic:  what is equilibrium?  |  newton second law  |  quadratic formula")
-    print("  • Change subject anytime:   chemistry   |   physics   |   mathematics   |   all")
-    print("  • Open a result PDF page:   open 1   (or just type a topic and it can auto-open)")
-    print("  • Go back or quit:          back   |   exit   |   quit")
-    print(f"  Current subject: {current_subject}\n")
-
-def _normalize_solver_subject(raw: str | None) -> str | None:
-    if not raw:
-        return None
-    cleaned = re.sub(r"[^A-Za-z]+", " ", str(raw).strip()).strip().lower()
-    if not cleaned:
-        return None
-    if cleaned in ("all", "any", "*"):
-        return "All"
-    if cleaned.startswith(("chem", "kech", "lech")):
-        return "Chemistry"
-    if cleaned.startswith(("phys", "keph", "leph")):
-        return "Physics"
-    if cleaned.startswith(("math", "kemh", "lemh")):
-        return "Mathematics"
-    if cleaned.startswith(("bio", "kebo", "lebo")):
-        return "Biology"
-    return cleaned.title()
-
-
-def _parse_subject_command(arg_text: str) -> tuple[str | None, str]:
-    tokens = arg_text.strip().split()
-    if not tokens:
-        return "All", ""
-
-    # Try matching 1 or 2 leading words as the subject
-    for count in (1, 2):
-        if len(tokens) >= count:
-            cand_raw = " ".join(tokens[:count])
-            norm = _normalize_solver_subject(cand_raw)
-            if norm and (
-                norm in ("All", "Physics", "Chemistry", "Mathematics", "Biology")
-                or count == len(tokens)
-            ):
-                rest = " ".join(tokens[count:]).strip()
-                return norm, rest
-
-    return _normalize_solver_subject(tokens[0]), " ".join(tokens[1:]).strip()
-
-BANNER = [
-    r" _  _  ___ ___ ___ _____   ___   ___  _  _ ___ _____",
-    r"| \| |/ __| __| _ \_   _| |   \ / _ \| || | _ )_   _|",
-    r"| .` | (__| _||   / | |   | |) | (_) | || | _ \ | |  ",
-    r"|_|\_|\___|___|_|_\ |_|   |___/ \___/ \__/|___/ |_|  ",
-]
-class Colors:
-    def __init__(self, enabled: bool = True) -> None:
-        self.enabled = enabled and sys.stdout.isatty()
-    def _w(self, code: str, text: str) -> str:
-        return f"\033[{code}m{text}\033[0m" if self.enabled else text
-    def bold(self, t: str) -> str: return self._w("1", t)
-    def cyan(self, t: str) -> str: return self._w("36", t)
-    def green(self, t: str) -> str: return self._w("32", t)
-    def yellow(self, t: str) -> str: return self._w("33", t)
-    def red(self, t: str) -> str: return self._w("31", t)
-    def dim(self, t: str) -> str: return self._w("2", t)
-def _clear_screen() -> None:
-    if sys.stdout.isatty():
-        sys.stdout.write("\033[2J\033[H")
-        sys.stdout.flush()
 def _print_banner(c: Colors, subject: str | None, db_path: Path, auto_open: bool) -> None:
-    print(c.cyan("\n".join(BANNER)))
-    print(c.bold("  Offline NCERT Doubt Solver & Formula Finder") + c.dim(" [Class 11 Exhibition]"))
-    print(c.dim(f"  DB: {db_path.name} | Subject: {subject or 'All'} | Auto-Open: {'ON' if auto_open else 'OFF'}"))
-    print(c.cyan("-" * 70))
-    print("  Commands: " + c.bold(":open <n>") + " | " + c.bold(":s <Subj|all>") + " | " + c.bold(":books") + " | " + c.bold(":clear") + " | " + c.bold(":q"))
+    cols = shutil.get_terminal_size((96, 28)).columns
+
+    block_art = [
+        "███╗   ██╗ ██████╗███████╗██████╗ ████████╗     ██████╗  ██████╗ ██╗   ██╗██████╗ ████████╗",
+        "████╗  ██║██╔════╝██╔════╝██╔══██╗╚══██╔══╝     ██╔══██╗██╔═══██╗██║   ██║██╔══██╗╚══██╔══╝",
+        "██╔██╗ ██║██║     █████╗  ██████╔╝   ██║        ██║  ██║██║   ██║██║   ██║██████╔╝   ██║   ",
+        "██║╚██╗██║██║     ██╔══╝  ██╔══██╗   ██║        ██║  ██║██║   ██║██║   ██║██╔══██╗   ██║   ",
+        "██║ ╚████║╚██████╗███████╗██║  ██║   ██║        ██████╔╝╚██████╔╝╚██████╔╝██████╔╝   ██║   ",
+        "╚═╝  ╚═══╝ ╚═════╝╚══════╝╚═╝  ╚═╝   ╚═╝        ╚═════╝  ╚═════╝  ╚═════╝ ╚═════╝    ╚═╝   ",
+    ]
+
+    ascii_fallback = [
+        r" _   _  ____ _____ ____  _____     ____   ___  _   _ ____ _____ ",
+        r"| \ | |/ ___| ____|  _ \|_   _|   |  _ \ / _ \| | | | __ )_   _|",
+        r"|  \| | |   |  _| | |_) | | |     | | | | | | | | | |  _ \ | |  ",
+        r"| |\  | |___| |___|  _ <  | |     | |_| | |_| | |_| | |_) || |  ",
+        r"|_| \_|____|_____|_| \_\ |_|     |____/ \___/ \___/|____/ |_|  ",
+    ]
+
+    art_to_use = block_art if len(block_art[0]) + 4 <= cols else ascii_fallback
+
+    print()
+    for line in art_to_use:
+        print(c.bold(c.cyan(_center_plain(line, cols))))
+
+    sub_plain = "Offline NCERT Doubt Solver & Formula Finder  [Class 11 Exhibition]"
+    pad_sub = " " * max(0, (cols - len(sub_plain)) // 2)
+    print(pad_sub + c.bold("Offline NCERT Doubt Solver & Formula Finder  ") + c.dim("[Class 11 Exhibition]"))
+
+    subj_label = subject or "All PCM"
+    auto_label = "ON" if auto_open else "OFF"
+    meta_plain = f"DB: {db_path.name}   |   Subject: {subj_label}   |   Auto-Open: {auto_label}"
+    print(c.dim(_center_plain(meta_plain, cols)))
+
+    div_len = min(78, max(24, cols - 6))
+    div_line = "═" * div_len if cols >= 32 else "-" * div_len
+    print(c.cyan(_center_plain(div_line, cols)))
+
+    cmd_plain = "Commands:  :open <n>   |   :s <Subj|all>   |   :books   |   :clear   |   :q"
+    pad_cmd = " " * max(0, (cols - len(cmd_plain)) // 2)
+    print(
+        pad_cmd
+        + c.dim("Commands:  ")
+        + c.bold(c.cyan(":open <n>")) + c.dim("   |   ")
+        + c.bold(c.cyan(":s <Subj|all>")) + c.dim("   |   ")
+        + c.bold(c.cyan(":books")) + c.dim("   |   ")
+        + c.bold(c.cyan(":clear")) + c.dim("   |   ")
+        + c.bold(c.cyan(":q"))
+    )
+    print()
+
+
 def _print_books_summary(db_path: Path, c: Colors) -> None:
     if not db_path.exists():
         print(c.red(f"[error] Database '{db_path}' not found. Run indexer.py first."))
         return
     conn = sqlite3.connect(str(db_path))
     try:
-        rows = conn.execute("SELECT subject, book_name, pdf_filename, COUNT(*) FROM pages GROUP BY subject, book_name, pdf_filename ORDER BY subject, book_name, pdf_filename").fetchall()
+        rows = conn.execute(
+            "SELECT subject, book_name, pdf_filename, COUNT(*) FROM pages GROUP BY subject, book_name, pdf_filename ORDER BY subject, book_name, pdf_filename"
+        ).fetchall()
     finally:
         conn.close()
     if not rows:
@@ -192,41 +178,83 @@ def _print_books_summary(db_path: Path, c: Colors) -> None:
     print("\n" + c.bold("Indexed NCERT Books:"))
     for subj, book, fname, cnt in rows:
         print(f"  • [{c.green(subj)}] {book} — {c.cyan(fname)} ({cnt} pages)")
+
+
 def _open_result_in_viewer(pdf_filename: str, page_num: int, books_dir: Path, c: Colors) -> None:
     try:
-        proc = open_pdf_page(pdf_filename=pdf_filename, page_num=int(page_num), books_dir=books_dir, split_horizontal=True)
+        proc = open_pdf_page(
+            pdf_filename=pdf_filename,
+            page_num=int(page_num),
+            books_dir=books_dir,
+            split_horizontal=True,
+        )
         print(c.green(f"[viewer] {pdf_filename} p.{page_num} (PID {proc.pid})"))
     except ViewerError as exc:
         print(c.red(f"[viewer error] {exc}"))
+
+
 def _print_solution(result: dict[str, Any], c: Colors) -> None:
-    print("\n" + c.cyan("-" * 70))
+    cols = shutil.get_terminal_size((92, 28)).columns
+    rule_w = min(84, max(36, cols - 4))
+    wrap_w = max(40, rule_w - 4)
+
+    print("\n" + c.cyan("═" * rule_w))
     if not result.get("found"):
         print(c.yellow(result.get("summary", "No match found.")))
-        print(c.cyan("-" * 70))
+        print(c.cyan("═" * rule_w))
         return
-    print(c.bold("Summary:"))
-    print(textwrap.fill(result["summary"], width=66, initial_indent="  ", subsequent_indent="  "))
+
+    print(c.bold(c.cyan("  Summary")))
+    print(textwrap.fill(result["summary"], width=wrap_w, initial_indent="    ", subsequent_indent="    "))
+
     if result.get("formulas"):
-        print("\n" + c.bold("Key Formulas / Equations:"))
+        print("\n" + c.bold(c.green("  Key Formulas / Equations")))
         for line in result["formulas"]:
-            w = textwrap.fill(line, width=64, initial_indent="    ", subsequent_indent="    ")
-            print(c.green("  •") + w[3:])
+            w = textwrap.fill(str(line), width=max(36, wrap_w - 2), initial_indent="      ", subsequent_indent="      ")
+            print(c.green("    •") + w[5:])
+
     refs = result.get("references", [])
     if refs:
-        print("\n" + c.bold("Matched Pages (:open <num>):"))
+        print("\n" + c.bold(c.yellow("  Matched Pages (:open <num>)")))
         for idx, ref in enumerate(refs, start=1):
-            print(f"  [{idx}] {c.cyan(format_pdf_display_name(ref.get("pdf_filename") or ref.get("filename") or ref.get("pdf") or "", ref.get("book_name") or ""))} p.{c.bold(str(ref['page_num']))} {c.dim('(' + ref['subject'] + ' / ' + ref['book_name'] + ')')}")
+            raw_pdf = ref.get("pdf_filename") or ref.get("filename") or ref.get("pdf") or ""
+            raw_book = ref.get("book_name") or ""
+            disp_pdf = format_pdf_display_name(raw_pdf, raw_book)
+            pg = str(ref.get("page_num", 1))
+            subj = str(ref.get("subject") or "")
+            meta_tag = f" ({subj} / {raw_book})" if subj and raw_book else (f" ({subj})" if subj else "")
+            print(f"    {c.bold(c.cyan(f'[{idx}]'))} {c.bold(disp_pdf)} {c.green('p.' + pg)}{c.dim(meta_tag)}")
             if ref.get("snippet"):
-                print(c.dim(textwrap.fill(ref["snippet"], width=62, initial_indent="      ", subsequent_indent="      ")))
-    print(c.cyan("-" * 70))
-def run_cli(db_path: Path = DEFAULT_DB_PATH, books_dir: Path = DEFAULT_BOOKS_DIR, default_subject: str | None = None, auto_open: bool = True, limit: int = 3, no_color: bool = False) -> None:
+                print(
+                    c.dim(
+                        textwrap.fill(
+                            str(ref["snippet"]),
+                            width=max(36, wrap_w - 4),
+                            initial_indent="        ",
+                            subsequent_indent="        ",
+                        )
+                    )
+                )
+    print(c.cyan("═" * rule_w))
+
+
+def run_cli(
+    db_path: Path = DEFAULT_DB_PATH,
+    books_dir: Path = DEFAULT_BOOKS_DIR,
+    default_subject: str | None = None,
+    auto_open: bool = True,
+    limit: int = 3,
+    no_color: bool = False,
+) -> None:
     c = Colors(enabled=not no_color)
-    active_subject = default_subject
+    active_subject: str | None = default_subject
     last_refs: list[dict[str, Any]] = []
+
     _clear_screen()
     if not db_path.exists():
         print(c.yellow(f"[warning] '{db_path}' not found. Run ./venv/bin/python indexer.py first."))
     _print_banner(c, active_subject, db_path, auto_open)
+
     while True:
         subj_label = active_subject if active_subject else "All"
         try:
@@ -234,10 +262,15 @@ def run_cli(db_path: Path = DEFAULT_DB_PATH, books_dir: Path = DEFAULT_BOOKS_DIR
         except (EOFError, KeyboardInterrupt):
             print("\nExiting.")
             break
-        if not raw: continue
+
+        if not raw:
+            continue
+
         lower = raw.lower()
         if lower in {":q", ":quit", "exit", "quit"}:
-            print("Exiting."); break
+            print("Exiting.")
+            break
+
         if lower in {":menu", "m"}:
             picked = run_yazi_menu(db_path=db_path, books_dir=books_dir, initial_subject=active_subject)
             _clear_screen()
@@ -256,43 +289,63 @@ def run_cli(db_path: Path = DEFAULT_DB_PATH, books_dir: Path = DEFAULT_BOOKS_DIR
                 if auto_open and primary:
                     _open_result_in_viewer(primary["pdf_filename"], primary["page_num"], books_dir, c)
             continue
+
         if lower in {":clear", "clear"}:
-            _clear_screen(); _print_banner(c, active_subject, db_path, auto_open); continue
+            _clear_screen()
+            _print_banner(c, active_subject, db_path, auto_open)
+            continue
+
         if lower in {":h", ":help", "help"}:
-            _print_banner(c, active_subject, db_path, auto_open); continue
+            _print_banner(c, active_subject, db_path, auto_open)
+            continue
+
         if lower in {":books", ":ls"}:
-            _print_books_summary(db_path, c); continue
+            _print_books_summary(db_path, c)
+            continue
+
         if lower.startswith(":s"):
             parts = raw.split(maxsplit=1)
             if len(parts) == 1 or parts[1].strip().lower() in {"all", "clear", "none", "*"}:
-                active_subject = None; print(c.yellow("[filter] All subjects."))
+                active_subject = None
+                print(c.yellow("[filter] All subjects."))
             else:
-                print(f"[filter] Subject: {_norm_subj_name(_normalize_subject_fuzzy(active_subject))}")
+                chosen_subj = _norm_subj_name(_normalize_subject_fuzzy(parts[1].strip()))
+                active_subject = None if chosen_subj.lower() == "all" else chosen_subj
+                print(c.green(f"[filter] Subject: {active_subject or 'All'}"))
             continue
+
         if lower.startswith(":open"):
             parts = raw.split()
             if len(parts) != 2 or not parts[1].isdigit():
-                print(c.yellow("[usage] :open <num>")); continue
+                print(c.yellow("[usage] :open <num>"))
+                continue
             idx = int(parts[1])
             if not last_refs:
-                print(c.yellow("[info] Run a query first.")); continue
+                print(c.yellow("[info] Run a query first."))
+                continue
             if 1 <= idx <= len(last_refs):
                 chosen = last_refs[idx - 1]
                 _open_result_in_viewer(chosen["pdf_filename"], chosen["page_num"], books_dir, c)
             else:
                 print(c.yellow(f"[info] Choose 1..{len(last_refs)}."))
             continue
+
         try:
             result = solve_doubt(question=raw, subject=active_subject, limit=limit, db_path=str(db_path))
         except FileNotFoundError:
-            print(c.red(f"[error] DB not found at '{db_path}'.")); continue
+            print(c.red(f"[error] DB not found at '{db_path}'."))
+            continue
         except sqlite3.Error as exc:
-            print(c.red(f"[db error] {exc}")); continue
+            print(c.red(f"[db error] {exc}"))
+            continue
+
         last_refs = result.get("references", [])
         _print_solution(result, c)
         primary = result.get("primary_source")
         if auto_open and primary:
             _open_result_in_viewer(primary["pdf_filename"], primary["page_num"], books_dir, c)
+
+
 def _parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Offline NCERT Doubt Solver & Formula Finder")
     p.add_argument("--db-path", type=Path, default=DEFAULT_DB_PATH)
@@ -303,6 +356,8 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--limit", type=int, default=3)
     p.add_argument("--menu", action="store_true", help="Launch Yazi-style subject/chapter menu immediately")
     return p.parse_args()
+
+
 if __name__ == "__main__":
     args = _parse_args()
     try:
@@ -310,10 +365,28 @@ if __name__ == "__main__":
             _clear_screen()
             picked = run_yazi_menu(args.db_path, args.books_dir, args.subject)
             if picked and picked.get("action") == "doubt":
-                res = solve_doubt(picked["question"], subject=picked.get("subject") or args.subject, limit=args.limit, db_path=str(args.db_path))
+                res = solve_doubt(
+                    picked["question"],
+                    subject=picked.get("subject") or args.subject,
+                    limit=args.limit,
+                    db_path=str(args.db_path),
+                )
                 _print_solution(res, Colors(enabled=not args.no_color))
                 if not args.no_auto_open and res.get("primary_source"):
-                    _open_result_in_viewer(res["primary_source"]["pdf_filename"], res["primary_source"]["page_num"], args.books_dir, Colors(enabled=not args.no_color))
-        run_cli(args.db_path, args.books_dir, args.subject, not args.no_auto_open, args.limit, args.no_color)
+                    _open_result_in_viewer(
+                        res["primary_source"]["pdf_filename"],
+                        res["primary_source"]["page_num"],
+                        args.books_dir,
+                        Colors(enabled=not args.no_color),
+                    )
+        run_cli(
+            args.db_path,
+            args.books_dir,
+            args.subject,
+            not args.no_auto_open,
+            args.limit,
+            args.no_color,
+        )
     except Exception as exc:
-        print(f"[fatal] {exc}"); sys.exit(1)
+        print(f"[fatal] {exc}")
+        sys.exit(1)
