@@ -20,10 +20,11 @@ https://github.com/user-attachments/assets/e7e6bb47-f06e-4f31-8c75-cd8203654db1
 ## Quick Start (Linux/Debian based Distros)
 
 ### For Windows 10/11 Users (via WSL)
-Open PowerShell as Administrator and install Ubuntu (WSL), then restart your PC:
+Open PowerShell as Administrator and install Ubuntu (WSL), then restart your PC and run the option 1 or 2 bellow:
 ```powershell
 wsl --install
 ```
+
 ### Option 1: Clone via Git (Recommended)
 
 ```bash
