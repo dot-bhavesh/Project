@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import termios
+import textwrap
 import tty
 from pathlib import Path
 
@@ -346,6 +347,14 @@ def _list_chapters(db_path: Path, subject: str | None) -> list[tuple[str, int]]:
 
 def _local_clean_text(t: str) -> str:
     return " ".join(_PUA_RE.sub(" ", t or "").split())
+
+def _extract_pdf_heading_title(raw_name: str | None) -> str | None:
+    if not raw_name:
+        return None
+    cleaned = re.sub(r"\.pdf$", "", str(raw_name).strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"[_\-]+", " ", cleaned).strip()
+    return re.sub(r"\s+", " ", cleaned).title() if cleaned else None
+
 
 def _clean_chapter_label(raw_name: str | None, page_num: int = 1) -> str:
     if not raw_name:
@@ -1327,6 +1336,527 @@ def _call_action(fn, db_path: Path, subject: str, books_dir=None) -> None:
         except (EOFError, KeyboardInterrupt):
             pass
 
+def _upload_offline_resource(db_path: Path, default_subject: str = "All") -> None:
+    db_file = _resolve_db_file(db_path)
+    pal = _palette() if callable(globals().get("_palette")) else {}
+    accent = pal.get("accent", "\x1b[1;36m")
+    dim = pal.get("dim", "\x1b[2m")
+    reset = "\x1b[0m"
+
+    sys.stdout.write("\x1b[2J\x1b[H")
+    sys.stdout.write(f"\n  {accent}UPLOAD OFFLINE RESOURCE (PDF){reset}\n")
+    sys.stdout.write(f"  {dim}Local Text Extraction + Per-Page OCR Fallback   •   Target DB: {db_file.name}{reset}\n")
+    sys.stdout.write("  " + "─" * 62 + "\n")
+    sys.stdout.flush()
+
+    try:
+        raw_path = input("  PDF file path (or 'q' to cancel): ").strip().strip("'\"")
+        if not raw_path or raw_path.lower() in ("q", "quit", "back"):
+            return
+
+        subj_hint = default_subject if (default_subject and default_subject != "All") else "General"
+        raw_subj = input(f"  Subject [{subj_hint}]: ").strip()
+        subject = _normalize_subject_name(raw_subj) or subj_hint
+
+        pdf_obj = Path(raw_path)
+        default_book = _clean_chapter_label(pdf_obj.stem, 1)
+        raw_book = input(f"  Resource / Chapter title [{default_book}]: ").strip()
+        book_name = raw_book or default_book
+    except (EOFError, KeyboardInterrupt):
+        return
+
+    sys.stdout.write("  " + "─" * 62 + "\n")
+    sys.stdout.write("  Indexing PDF offline (running OCR only on low-text pages)...\n")
+    sys.stdout.flush()
+
+    try:
+        from ingest import ingest_pdf
+        result = ingest_pdf(
+            pdf_path=Path(raw_path),
+            db_path=db_file,
+            subject=subject,
+            book_name=book_name,
+        )
+        if result.get("skipped"):
+            sys.stdout.write(
+                f"\n  Already indexed: {result['filename']} ({result['page_count']} pages, {result['ocr_pages']} OCR pages).\n"
+            )
+        else:
+            from summarize import generate_and_store_summaries
+            generate_and_store_summaries(db_file, result["filename"])
+            sys.stdout.write(
+                f"\n  Indexed {result['filename']} -> {subject} | {result['page_count']} pages ({result['ocr_pages']} via OCR).\n"
+            )
+    except Exception as exc:
+        sys.stdout.write(f"\n  Ingestion failed: {exc}\n")
+
+    sys.stdout.write("  " + "─" * 62 + "\n")
+    try:
+        input("  Press Enter to return to Hub... ")
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+def _wrap_tui_lines(text: str, width: int, indent: str = "    ", sub_indent: str = "      ") -> list[str]:
+    clean = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not clean:
+        return []
+    avail = max(24, width)
+    wrapped = textwrap.fill(
+        clean,
+        width=avail,
+        initial_indent=indent,
+        subsequent_indent=sub_indent,
+        break_long_words=True,
+        break_on_hyphens=False,
+    )
+    return wrapped.splitlines()
+
+
+def _view_topic_summaries(db_path: Path, default_subject: str = "All", target_pdf: str | None = None) -> None:
+    import json
+
+    db_file = _resolve_db_file(db_path)
+    subj_filter = default_subject.strip() if (default_subject and default_subject.strip().lower() not in ("", "all")) else None
+    pal = _palette() if callable(globals().get("_palette")) else {}
+    accent = pal.get("accent", "\x1b[1;36m")
+    title_c = pal.get("title", "\x1b[1;35m")
+    border_c = pal.get("rule", "\x1b[90m")
+    dim = pal.get("dim", "\x1b[2m")
+    reset = "\x1b[0m"
+
+    chapters: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+    if db_file.exists():
+        conn = sqlite3.connect(str(db_file))
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT subject, book_name, pdf_filename FROM pages WHERE pdf_filename IS NOT NULL AND TRIM(pdf_filename) != '' ORDER BY subject, pdf_filename"
+            ).fetchall()
+            for r_subj, r_book, r_pdf in rows:
+                s_val = str(r_subj or "General").strip()
+                if subj_filter and not _subject_matches(s_val, subj_filter):
+                    continue
+                pdf_val = str(r_pdf).strip()
+                if pdf_val.lower() in seen:
+                    continue
+                seen.add(pdf_val.lower())
+                lbl = r_book.strip() if (r_book and str(r_book).strip()) else _clean_chapter_label(pdf_val, 1)
+                chapters.append((s_val, lbl, pdf_val))
+        finally:
+            conn.close()
+
+    if target_pdf:
+        matched = [c for c in chapters if c[2].lower() == str(target_pdf).strip().lower()]
+        if matched:
+            s_sel, lbl_sel, pdf_sel = matched[0]
+        else:
+            pdf_sel = str(target_pdf).strip()
+            s_sel = default_subject or "General"
+            lbl_sel = _clean_chapter_label(pdf_sel, 1)
+    else:
+        if not chapters:
+            sys.stdout.write(f"\n  No indexed resources found for subject '{default_subject}'.\n")
+            sys.stdout.flush()
+            try:
+                input("  Press Enter to return... ")
+            except (EOFError, KeyboardInterrupt):
+                pass
+            return
+
+        labels = [f"[{s}] {lbl}  ({pdf})" for s, lbl, pdf in chapters]
+        picked = _select_from_list(
+            title="TOPIC SUMMARIES",
+            subtitle=f"Subject: {default_subject}   •   {len(chapters)} resources   •   Cited [p. X] Extracts",
+            labels=labels,
+            footer_hint="[1-9] Quick Pick   [j/k or ↑/↓] Move   [Enter] Open Summary   [q] Back",
+        )
+        if picked is None:
+            return
+
+        s_sel, lbl_sel, pdf_sel = chapters[picked]
+
+    try:
+        from summarize import generate_and_store_summaries
+        conn = sqlite3.connect(str(db_file))
+        try:
+            sum_rows = conn.execute(
+                "SELECT topic_title, start_page, end_page, bullets_json FROM topic_summaries WHERE pdf_filename = ? ORDER BY id ASC",
+                (pdf_sel,),
+            ).fetchall()
+        except sqlite3.Error:
+            sum_rows = []
+        finally:
+            conn.close()
+
+        if not sum_rows:
+            sys.stdout.write("\n  Generating offline topic summaries...\n")
+            sys.stdout.flush()
+            generated = generate_and_store_summaries(db_file, pdf_sel)
+            sum_rows = [
+                (g["title"], g["start_page"], g["end_page"], json.dumps(g["bullets"], ensure_ascii=False))
+                for g in generated
+            ]
+    except Exception as exc:
+        sys.stdout.write(f"\n  Summary error: {exc}\n")
+        sys.stdout.flush()
+        try:
+            input("  Press Enter to return... ")
+        except (EOFError, KeyboardInterrupt):
+            pass
+        return
+
+    try:
+        cols, rows_term = os.get_terminal_size()
+    except OSError:
+        cols, rows_term = 100, 30
+
+    box_w = max(56, min(cols - 6, 112))
+    left_pad = max(1, (cols - (box_w + 4)) // 2)
+    pad = " " * left_pad
+    inner_w = box_w
+
+    styled_lines: list[tuple[str, str]] = []
+    first_pg = 1
+    if sum_rows:
+        first_pg = max(1, int(sum_rows[0][1] or 1))
+        for t_title, p_start, p_end, b_json in sum_rows:
+            sec_hdr = f"=== {(t_title or 'Section').upper()} (p.{p_start}–{p_end}) ==="
+            try:
+                bullets = json.loads(b_json or "[]")
+            except Exception:
+                bullets = []
+            clean_bullets = []
+            for b in bullets:
+                b_txt = re.sub(r"\s+", " ", str(b or "")).strip()
+                if not b_txt:
+                    continue
+                if re.search(r"(?:#include|#define|void\s+setup|void\s+loop|digitalwrite|pinmode|lcd\d*|serial\.begin|trig\s*\||echo\s*\[|iei\s*\|)", b_txt, re.I):
+                    continue
+                non_alnum = sum(1 for ch in b_txt if not ch.isalnum() and not ch.isspace())
+                if len(b_txt) > 0 and (non_alnum / len(b_txt)) > 0.14:
+                    continue
+                words = re.findall(r"[A-Za-z]{2,}", b_txt)
+                if len(words) < 5 or any(len(w) >= 17 for w in words):
+                    continue
+                clean_bullets.append(b_txt)
+
+            t_low = re.sub(r"[^a-z0-9 ]+", " ", str(t_title or "").lower()).strip()
+            if t_low in ("ne ae", "en", "detailed construction and explanation of") or re.fullmatch(r"input\)?\s*\d*", t_low):
+                continue
+            if not clean_bullets:
+                continue
+
+            styled_lines.append(("sec", sec_hdr[:inner_w]))
+            for b in clean_bullets[:5]:
+                for wline in _wrap_tui_lines(f"• {b}", width=inner_w - 2, indent="  ", sub_indent="    "):
+                    styled_lines.append(("bul", wline[:inner_w]))
+            styled_lines.append(("sp", ""))
+    else:
+        styled_lines.append(("dim", "  No extractable topic bullets found for this PDF."))
+
+    page_step = max(8, rows_term - 10)
+    offset = 0
+
+    while True:
+        offset = max(0, min(offset, max(0, len(styled_lines) - page_step)))
+        visible = styled_lines[offset : offset + page_step]
+
+        sys.stdout.write("\x1b[2J\x1b[H\n")
+        sys.stdout.write(f"{pad}{border_c}╭{'─' * (inner_w + 2)}╮{reset}\n")
+        hdr_txt = f"{lbl_sel}  [{s_sel}] • {pdf_sel}"[:inner_w].ljust(inner_w)
+        sys.stdout.write(f"{pad}{border_c}│{reset} {title_c}{hdr_txt}{reset} {border_c}│{reset}\n")
+        sys.stdout.write(f"{pad}{border_c}├{'─' * (inner_w + 2)}┤{reset}\n")
+
+        for kind, content in visible:
+            plain_len = len(content)
+            pad_right = " " * max(0, inner_w - plain_len)
+            if kind == "sec":
+                colored = f"{accent}{content}{reset}"
+            elif kind == "dim":
+                colored = f"{dim}{content}{reset}"
+            else:
+                colored = content
+            sys.stdout.write(f"{pad}{border_c}│{reset} {colored}{pad_right} {border_c}│{reset}\n")
+
+        for _ in range(max(0, page_step - len(visible))):
+            sys.stdout.write(f"{pad}{border_c}│{reset} {' ' * inner_w} {border_c}│{reset}\n")
+
+        sys.stdout.write(f"{pad}{border_c}╰{'─' * (inner_w + 2)}╯{reset}\n")
+        rng_end = min(len(styled_lines), offset + len(visible))
+        sys.stdout.write(
+            f"{pad}  {dim}Lines {min(len(styled_lines), offset + 1)}–{rng_end} of {len(styled_lines)}   •   "
+            f"[j/k] Scroll   [n/p] Page   [o] Open PDF (p.{first_pg})   [q] Back{reset}\n"
+        )
+        sys.stdout.flush()
+
+        read_key_fn = globals().get("_read_key")
+        key = read_key_fn() if callable(read_key_fn) else input().strip()
+
+        if key in ("q", "Q", "ESC"):
+            return
+        elif key in ("j", "J", "DOWN"):
+            offset = min(max(0, len(styled_lines) - page_step), offset + 3)
+        elif key in ("k", "K", "UP"):
+            offset = max(0, offset - 3)
+        elif key in ("n", "N", "PGDN", "PAGE_DOWN", " "):
+            offset = min(max(0, len(styled_lines) - page_step), offset + page_step)
+        elif key in ("p", "P", "PGUP", "PAGE_UP"):
+            offset = max(0, offset - page_step)
+        elif key in ("o", "O"):
+            proj_dir = Path(__file__).resolve().parent
+            pdf_target = _find_pdf_file(proj_dir, pdf_sel)
+            if not pdf_target or not pdf_target.is_file():
+                for folder in (Path.home() / "Downloads", Path.home() / "Documents", Path.home() / "Desktop"):
+                    cand = folder / Path(pdf_sel).name
+                    if cand.is_file():
+                        pdf_target = cand
+                        break
+            if pdf_target and pdf_target.is_file():
+                launched = False
+                try:
+                    from pdf_launcher import open_pdf_page
+                    launched = bool(open_pdf_page(str(pdf_target), first_pg))
+                except Exception:
+                    launched = False
+                if not launched:
+                    for cmd in (
+                        ["zathura", str(pdf_target), "-P", str(first_pg)],
+                        ["xdg-open", str(pdf_target)],
+                    ):
+                        try:
+                            subprocess.Popen(
+                                cmd,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                start_new_session=True,
+                            )
+                            launched = True
+                            break
+                        except FileNotFoundError:
+                            continue
+                sys.stdout.write(
+                    f"\n{pad}  {'Opened ' + pdf_target.name + f' at page {first_pg}.' if launched else 'No viewer found for ' + str(pdf_target)}\n"
+                )
+            else:
+                sys.stdout.write(f"\n{pad}  PDF file not found on disk: {pdf_sel}\n")
+            sys.stdout.write(f"{pad}  Press Enter to return to summary... ")
+            sys.stdout.flush()
+            try:
+                input()
+            except (EOFError, KeyboardInterrupt):
+                return
+
+
+def _delete_uploaded_pdf_from_db(db_file: Path, pdf_filename: str, delete_local_file: bool = False) -> tuple[bool, str]:
+    if not db_file.exists():
+        return False, "Database file not found."
+    conn = sqlite3.connect(str(db_file))
+    try:
+        doc_hash = None
+        try:
+            row = conn.execute(
+                "SELECT file_hash FROM documents WHERE filename = ? OR pdf_filename = ? LIMIT 1",
+                (pdf_filename, pdf_filename),
+            ).fetchone()
+            if row:
+                doc_hash = row[0]
+        except sqlite3.Error:
+            doc_hash = None
+
+        for sql, params in (
+            ("DELETE FROM topic_summaries WHERE pdf_filename = ?", (pdf_filename,)),
+            ("DELETE FROM pages WHERE pdf_filename = ?", (pdf_filename,)),
+            ("DELETE FROM documents WHERE filename = ?", (pdf_filename,)),
+        ):
+            try:
+                conn.execute(sql, params)
+            except sqlite3.Error:
+                pass
+        if doc_hash:
+            try:
+                conn.execute("DELETE FROM documents WHERE file_hash = ?", (doc_hash,))
+            except sqlite3.Error:
+                pass
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        return False, f"DB delete failed: {exc}"
+    finally:
+        conn.close()
+
+    removed_disk = False
+    if delete_local_file:
+        proj_dir = Path(__file__).resolve().parent
+        target = _find_pdf_file(proj_dir, pdf_filename)
+        if not target:
+            for folder in (Path.home() / "Downloads", Path.home() / "Documents", Path.home() / "Desktop"):
+                cand = folder / Path(pdf_filename).name
+                if cand.is_file():
+                    target = cand
+                    break
+        if target and target.is_file():
+            try:
+                target.unlink()
+                removed_disk = True
+            except OSError:
+                pass
+
+    msg = f"Removed '{pdf_filename}' from offline index."
+    if delete_local_file:
+        msg += " (Also deleted local file)" if removed_disk else " (Local file kept or not found)"
+    return True, msg
+
+
+def _manage_uploaded_pdfs(db_path: Path, default_subject: str = "All") -> None:
+    db_file = _resolve_db_file(db_path)
+    pal = _palette() if callable(globals().get("_palette")) else {}
+    accent = pal.get("accent", "\x1b[1;36m")
+    dim = pal.get("dim", "\x1b[2m")
+    reset = "\x1b[0m"
+
+    ncert_stems = {k.lower() for k in (globals().get("_KNOWN_TITLES") or {}).keys()}
+
+    while True:
+        records: list[dict] = []
+        seen: set[str] = set()
+
+        if db_file.exists():
+            conn = sqlite3.connect(str(db_file))
+            try:
+                page_rows = conn.execute(
+                    """
+                    SELECT pdf_filename,
+                           COALESCE(MAX(subject), 'General'),
+                           COALESCE(MAX(book_name), ''),
+                           COUNT(*)
+                    FROM pages
+                    WHERE pdf_filename IS NOT NULL AND TRIM(pdf_filename) != ''
+                    GROUP BY pdf_filename
+                    ORDER BY pdf_filename ASC
+                    """
+                ).fetchall()
+                for pdf_fn, subj, book_nm, pg_cnt in page_rows:
+                    stem = Path(str(pdf_fn)).stem.lower()
+                    if stem in ncert_stems or re.match(r"^(?:ke|le)(?:ph|ch|mh|bo)[0-9a-z]+$", stem):
+                        continue
+                    key = str(pdf_fn).strip().lower()
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    records.append({
+                        "pdf_filename": str(pdf_fn).strip(),
+                        "subject": str(subj or "General").strip(),
+                        "title": str(book_nm or "").strip() or _clean_chapter_label(pdf_fn, 1),
+                        "pages": int(pg_cnt or 0),
+                    })
+            finally:
+                conn.close()
+
+        if not records:
+            sys.stdout.write("\x1b[2J\x1b[H")
+            sys.stdout.write(f"\n  {accent}UPLOADED PDFS{reset}\n")
+            sys.stdout.write(f"  {dim}No custom/uploaded PDFs found in {db_file.name}.{reset}\n")
+            sys.stdout.write("  " + "─" * 62 + "\n")
+            try:
+                input("  Press Enter to return to Hub... ")
+            except (EOFError, KeyboardInterrupt):
+                return
+            return
+
+        labels = [
+            f"[{r['subject']}] {r['title']}  ({r['pdf_filename']} • {r['pages']}p)"
+            for r in records
+        ]
+        picked = _select_from_list(
+            title="UPLOADED PDFS",
+            subtitle=f"{len(records)} uploaded resource(s)   •   DB: {db_file.name}",
+            labels=labels,
+            footer_hint="[1-9] Quick Pick   [j/k or ↑/↓] Move   [Enter] Actions / Delete   [q] Back",
+        )
+        if picked is None:
+            return
+
+        rec = records[picked]
+        act_idx = _select_from_list(
+            title=rec["title"],
+            subtitle=f"File: {rec['pdf_filename']}   •   Subject: {rec['subject']}   •   {rec['pages']} pages",
+            labels=[
+                "Open PDF (Page 1)",
+                "View Topic Summary",
+                "Delete from Offline Index",
+                "Delete from Index + Remove Disk File",
+            ],
+            footer_hint="[1-4] Choose Action   [Enter] Confirm   [q] Back",
+        )
+        if act_idx is None:
+            continue
+
+        if act_idx == 0:
+            proj_dir = Path(__file__).resolve().parent
+            pdf_target = _find_pdf_file(proj_dir, rec["pdf_filename"])
+            if not pdf_target or not pdf_target.is_file():
+                for folder in (Path.home() / "Downloads", Path.home() / "Documents", Path.home() / "Desktop"):
+                    cand = folder / Path(rec["pdf_filename"]).name
+                    if cand.is_file():
+                        pdf_target = cand
+                        break
+            if pdf_target and pdf_target.is_file():
+                launched = False
+                try:
+                    from pdf_launcher import open_pdf_page
+                    launched = bool(open_pdf_page(str(pdf_target), 1))
+                except Exception:
+                    launched = False
+                if not launched:
+                    for cmd in (
+                        ["zathura", str(pdf_target), "-P", "1"],
+                        ["xdg-open", str(pdf_target)],
+                    ):
+                        try:
+                            subprocess.Popen(
+                                cmd,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                start_new_session=True,
+                            )
+                            launched = True
+                            break
+                        except FileNotFoundError:
+                            continue
+                sys.stdout.write(
+                    f"\n  {'Opened ' + pdf_target.name if launched else 'No viewer found for ' + str(pdf_target)}\n"
+                )
+            else:
+                sys.stdout.write(f"\n  PDF file not found on disk: {rec['pdf_filename']}\n")
+            try:
+                input("  Press Enter to continue... ")
+            except (EOFError, KeyboardInterrupt):
+                return
+
+        elif act_idx == 1:
+            _view_topic_summaries(db_file, rec["subject"], target_pdf=rec["pdf_filename"])
+
+        elif act_idx in (2, 3):
+            delete_disk = (act_idx == 3)
+            sys.stdout.write("\x1b[2J\x1b[H")
+            sys.stdout.write(f"\n  {accent}CONFIRM DELETE{reset}\n")
+            sys.stdout.write(f"  Resource : {rec['title']} ({rec['pdf_filename']})\n")
+            sys.stdout.write(f"  Scope    : {'Database index + local PDF file' if delete_disk else 'Database index only (pages & summaries)'}\n")
+            sys.stdout.write("  " + "─" * 62 + "\n")
+            try:
+                confirm = input("  Type 'yes' to delete: ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                return
+            if confirm == "yes":
+                ok, msg = _delete_uploaded_pdf_from_db(db_file, rec["pdf_filename"], delete_local_file=delete_disk)
+                sys.stdout.write(f"\n  {msg}\n")
+            else:
+                sys.stdout.write("\n  Deletion cancelled.\n")
+            try:
+                input("  Press Enter to continue... ")
+            except (EOFError, KeyboardInterrupt):
+                return
+
 
 def run_menu(
     db_path: Path = DEFAULT_DB_PATH,
@@ -1354,13 +1884,15 @@ def run_menu(
             f"NCERT Doubt Solver ({active_subject})",
             f"Direct Topic & Formula Search ({active_subject})",
             browse_lbl,
+            "Upload Offline Resource (PDF)",
+            "Uploaded PDFs",
         ]
 
         choice = _select_from_list(
             title="GYAN YANTRA — MAIN HUB",
             subtitle=f"Class 11 PCM   •   Offline Mode   •   Subject: {active_subject}   •   DB: {db_path.name}",
             labels=hub_items,
-            footer_hint="[1-4] Quick Open   [j/k or ↑/↓] Move   [Enter] Open   [q] Exit",
+            footer_hint="[1-6] Quick Open   [j/k or ↑/↓] Move   [Enter] Open   [q] Exit",
         )
 
         if choice is None:
@@ -1394,7 +1926,10 @@ def run_menu(
         elif choice == 3:
             fn = globals().get("_browse_chapters") or globals().get("browse_chapters") or globals().get("_offline_browse_chapters")
             _call_action(fn, db_path, active_subject, books_dir=books_dir)
-
+        elif choice == 4:
+            _upload_offline_resource(db_path, active_subject)
+        elif choice == 5:
+            _manage_uploaded_pdfs(db_path, active_subject)
 
 def run_yazi_menu(
     db_path: Path = DEFAULT_DB_PATH,
