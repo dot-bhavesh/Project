@@ -28,3 +28,4 @@ def clean_page_text(text: str) -> str:
     cleaned = "\n".join(lines)
     cleaned = _MULTI_NEWLINE_RE.sub("\n\n", cleaned)
     return cleaned.strip()
+

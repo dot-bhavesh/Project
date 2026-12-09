@@ -112,20 +112,20 @@ def _print_banner(c: Colors, subject: str | None, db_path: Path, auto_open: bool
     cols = shutil.get_terminal_size((96, 28)).columns
 
     block_art = [
-        "███╗   ██╗ ██████╗███████╗██████╗ ████████╗     ██████╗  ██████╗ ██╗   ██╗██████╗ ████████╗",
-        "████╗  ██║██╔════╝██╔════╝██╔══██╗╚══██╔══╝     ██╔══██╗██╔═══██╗██║   ██║██╔══██╗╚══██╔══╝",
-        "██╔██╗ ██║██║     █████╗  ██████╔╝   ██║        ██║  ██║██║   ██║██║   ██║██████╔╝   ██║   ",
-        "██║╚██╗██║██║     ██╔══╝  ██╔══██╗   ██║        ██║  ██║██║   ██║██║   ██║██╔══██╗   ██║   ",
-        "██║ ╚████║╚██████╗███████╗██║  ██║   ██║        ██████╔╝╚██████╔╝╚██████╔╝██████╔╝   ██║   ",
-        "╚═╝  ╚═══╝ ╚═════╝╚══════╝╚═╝  ╚═╝   ╚═╝        ╚═════╝  ╚═════╝  ╚═════╝ ╚═════╝    ╚═╝   ",
+        "  █████╗ ███████╗██╗  ██╗     ██████╗ ██╗   ██╗ █████╗ ███╗   ██╗",
+        " ██╔══██╗██╔════╝██║ ██╔╝    ██╔════╝ ╚██╗ ██╔╝██╔══██╗████╗  ██║",
+        " ███████║███████╗█████╔╝     ██║  ███╗ ╚████╔╝ ███████║██╔██╗ ██║",
+        " ██╔══██║╚════██║██╔═██╗     ██║   ██║  ╚██╔╝  ██╔══██║██║╚██╗██║",
+        " ██║  ██║███████║██║  ██╗    ╚██████╔╝   ██║   ██║  ██║██║ ╚████║",
+        " ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝     ╚═════╝    ╚═╝   ╚═╝  ╚═╝╚═╝  ╚═══╝",
     ]
 
     ascii_fallback = [
-        r" _   _  ____ _____ ____  _____     ____   ___  _   _ ____ _____ ",
-        r"| \ | |/ ___| ____|  _ \|_   _|   |  _ \ / _ \| | | | __ )_   _|",
-        r"|  \| | |   |  _| | |_) | | |     | | | | | | | | | |  _ \ | |  ",
-        r"| |\  | |___| |___|  _ <  | |     | |_| | |_| | |_| | |_) || |  ",
-        r"|_| \_|____|_____|_| \_\ |_|     |____/ \___/ \___/|____/ |_|  ",
+        r"    _   ____  _  __     ______  ____   ___    _   _ ",
+        r"   / \ / ___|| |/ /    / ___\ \ / /  / \  | \ | |",
+        r"  / _ \___ \| ' /    | |  _ \ V /  / _ \ |  \| |",
+        r" / ___ \___) | . \    | |_| | | |  / ___ \| |\  |",
+        r"/_/   \_\____/|_|\_\    \____| |_| /_/   \_\_| \_|",
     ]
 
     art_to_use = block_art if len(block_art[0]) + 4 <= cols else ascii_fallback
@@ -134,9 +134,9 @@ def _print_banner(c: Colors, subject: str | None, db_path: Path, auto_open: bool
     for line in art_to_use:
         print(c.bold(c.cyan(_center_plain(line, cols))))
 
-    sub_plain = "Offline NCERT Doubt Solver & Formula Finder  [Class 11 Exhibition]"
+    sub_plain = "Offline Ask Gyan & Formula Finder"
     pad_sub = " " * max(0, (cols - len(sub_plain)) // 2)
-    print(pad_sub + c.bold("Offline NCERT Doubt Solver & Formula Finder  ") + c.dim("[Class 11 Exhibition]"))
+    print(pad_sub + c.bold("Offline Ask Gyan & Formula Finder"))
 
     subj_label = subject or "All PCM"
     auto_label = "ON" if auto_open else "OFF"
@@ -314,6 +314,13 @@ def run_cli(
                 print(c.green(f"[filter] Subject: {active_subject or 'All'}"))
             continue
 
+        if lower.isdigit() and last_refs:
+            idx = int(lower)
+            if 1 <= idx <= len(last_refs):
+                chosen = last_refs[idx - 1]
+                _open_result_in_viewer(chosen["pdf_filename"], chosen["page_num"], books_dir, c)
+                continue
+
         if lower.startswith(":open"):
             parts = raw.split()
             if len(parts) != 2 or not parts[1].isdigit():
@@ -347,7 +354,7 @@ def run_cli(
 
 
 def _parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Offline NCERT Doubt Solver & Formula Finder")
+    p = argparse.ArgumentParser(description="Offline Ask Gyan & Formula Finder")
     p.add_argument("--db-path", type=Path, default=DEFAULT_DB_PATH)
     p.add_argument("--books-dir", type=Path, default=DEFAULT_BOOKS_DIR)
     p.add_argument("--subject", type=str, default=None)
@@ -390,3 +397,4 @@ if __name__ == "__main__":
     except Exception as exc:
         print(f"[fatal] {exc}")
         sys.exit(1)
+

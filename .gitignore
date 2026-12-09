@@ -2,3 +2,14 @@
 venv/
 __pycache__/
 *.pyc
+
+# Local caches, backups, virtualenvs, and large offline NCERT assets
+__pycache__/
+*.py[cod]
+venv/
+_declutter_backup/
+*.bak*
+pcm_wiki_cache.json
+.pdf_source_map.json
+ncert_books/
+ncert.db

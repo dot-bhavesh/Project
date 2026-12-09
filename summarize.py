@@ -76,7 +76,11 @@ def _sanitize_text_line(raw: str) -> str:
         .replace("–", "-")
         .replace("—", "-")
     )
-    txt = "".join(ch if (ord(ch) < 128 and not ("\u0900" <= ch <= "\u097f")) else " " for ch in txt)
+    txt = "".join(
+        ch if (ord(ch) < 128 and not ("\u0900" <= ch <= "\u097f")) else " "
+        for ch in txt
+    )
+    txt = txt.replace("ncert gold kb json", "ncert_gold_kb.json").replace("pcm wiki cache json", "pcm_wiki_cache.json")
     for bad, good in _OCR_WORD_FIXES.items():
         txt = re.sub(rf"\b{re.escape(bad)}\b", good, txt, flags=re.I)
     txt = _LEADING_MARKER_RE.sub("", txt.strip())
@@ -142,28 +146,43 @@ def _is_clean_section_heading(title: str) -> bool:
     alpha_words = [w for w in words if w.isalpha() and len(w) >= 3]
     return len(alpha_words) >= 2
 
+_NUM_SECTION_RE = re.compile(r"^(\d+(?:\.\d+)*)[.)]?\s+([A-Za-z][A-Za-z0-9 &/()\-—–]{2,75})$")
+
 def _is_heading_line(line: str) -> str | None:
-    s = line.strip()
+    s = re.sub(r"\s+", " ", (line or "")).strip()
     if len(s) < 3 or len(s) > 85:
-        _cand = None
-        return _cand if (_cand and _is_clean_section_heading(_cand)) else None
-    if s.endswith((".", ";", ",")):
-        _cand = None
-        return _cand if (_cand and _is_clean_section_heading(_cand)) else None
+        return None
+    if s.endswith((".", ";", ",", ":")):
+        return None
+    # Skip bullet items like "- run.sh: ..."
+    if s.startswith(("-", "*", "•", "–", "—")):
+        return None
+
+    m_num = _NUM_SECTION_RE.match(s)
+    if m_num:
+        sec_no, sec_title = m_num.group(1), m_num.group(2).strip()
+        letters = [c for c in sec_title if c.isalpha()]
+        is_mostly_caps = bool(letters) and (sum(1 for c in letters if c.isupper()) / len(letters)) >= 0.65
+        if is_mostly_caps or len(sec_title.split()) <= 7:
+            cand = f"{sec_no}. {sec_title.title()}"
+            return cand if _is_clean_section_heading(cand) else None
+
     m = _HEADING_RE.match(s)
-    if not m:
-        _cand = None
-        return _cand if (_cand and _is_clean_section_heading(_cand)) else None
-    if m.group(1) and m.group(2):
-        _cand = f"{m.group(1)} {m.group(2).strip().title()}"
-        return _cand if (_cand and _is_clean_section_heading(_cand)) else None
-    if m.group(3):
-        letters = [c for c in m.group(3) if c.isalpha()]
-        if letters and sum(1 for c in letters if c.isupper()) / len(letters) >= 0.75:
-            _cand = m.group(3).strip().title()
-            return _cand if (_cand and _is_clean_section_heading(_cand)) else None
-    _cand = None
-    return _cand if (_cand and _is_clean_section_heading(_cand)) else None
+    if m:
+        if m.group(1) and m.group(2):
+            cand = f"{m.group(1)} {m.group(2).strip().title()}"
+            return cand if _is_clean_section_heading(cand) else None
+        if m.group(3):
+            letters = [c for c in m.group(3) if c.isalpha()]
+            if letters and sum(1 for c in letters if c.isupper()) / len(letters) >= 0.75:
+                cand = m.group(3).strip().title()
+                return cand if _is_clean_section_heading(cand) else None
+
+    letters = [c for c in s if c.isalpha()]
+    if letters and len(s.split()) <= 9 and (sum(1 for c in letters if c.isupper()) / len(letters)) >= 0.85:
+        cand = s.title()
+        return cand if _is_clean_section_heading(cand) else None
+    return None
 
 
 def segment_pages_into_topics(pages: list[tuple[int, str]], fallback_window: int = 3) -> list[dict]:
@@ -197,7 +216,7 @@ def segment_pages_into_topics(pages: list[tuple[int, str]], fallback_window: int
                 if buf:
                     if current_topic is None:
                         current_topic = _start_topic(f"Section (p.{pg})", pg)
-                    current_topic["items"].append((pg, " ".join(buf)))
+                    current_topic["items"].append((pg, "\n".join(buf)))
                     current_topic["end_page"] = max(current_topic["end_page"], pg)
                     buf = []
                 if current_topic is not None and current_topic["items"]:
@@ -209,7 +228,7 @@ def segment_pages_into_topics(pages: list[tuple[int, str]], fallback_window: int
         if buf:
             if current_topic is None:
                 current_topic = _start_topic(f"Pages {pg}–{min(pg + fallback_window - 1, pages[-1][0])}", pg)
-            current_topic["items"].append((pg, " ".join(buf)))
+            current_topic["items"].append((pg, "\n".join(buf)))
             current_topic["end_page"] = max(current_topic["end_page"], pg)
 
         # If no headings exist at all, split into fixed page windows
@@ -289,30 +308,74 @@ def _is_clean_summary_bullet(s: str) -> bool:
     return (len(real_words) / len(words)) >= 0.55
 
 
-def summarize_topic(topic: dict, max_bullets: int = 5) -> dict:
+def summarize_topic(topic: dict, max_bullets: int = 8) -> dict:
     """
-    Extracts key cited sentences/lines for a single topic dict.
+    Extracts complete, high-signal cited points for a single topic dict,
+    preserving structured list items and prose explanations without skipping sections.
     """
     candidates: list[tuple[int, str]] = []
+    seen_norm: set[str] = set()
+
+    def _add_candidate(pg_num: int, raw_piece: str) -> None:
+        s = _sanitize_text_line(raw_piece)
+        if not s:
+            return
+        word_count = len(re.findall(r"[A-Za-z]{2,}", s))
+        if not (22 <= len(s) <= 360 and word_count >= 4):
+            return
+        if _BOILERPLATE_RE.search(s) or _CAPTION_ONLY_RE.match(s) or _is_garbled_math_line(s):
+            return
+        if not (_is_readable_bullet(s) and _is_clean_summary_bullet(s) and _is_valid_summary_bullet(s)):
+            return
+        key = re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+        if not key or key in seen_norm:
+            return
+        seen_norm.add(key)
+        candidates.append((pg_num, s))
+
     for pg, block in topic.get("items", []):
-        for sent in _SENT_SPLIT_RE.split(block):
-            s = re.sub(r"\s+", " ", sent).strip()
-            word_count = len(re.findall(r"[A-Za-z]{3,}", s))
-            if (
-                25 <= len(s) <= 320
-                and word_count >= 4
-                and not _BOILERPLATE_RE.search(s)
-                and not _CAPTION_ONLY_RE.match(s)
-                and not _is_garbled_math_line(s)
-                and _is_readable_bullet(_sanitize_text_line(s))
-                and _is_clean_summary_bullet(_sanitize_text_line(s))
-                and _is_valid_summary_bullet(s)
-                and _is_readable_bullet(s) and _is_clean_summary_bullet(s)
-            ):
-                candidates.append((pg, s))
+        prose_buf: list[str] = []
+        for raw_ln in str(block or "").splitlines():
+            ln = raw_ln.strip()
+            if not ln:
+                continue
+            # Structured list item (e.g., "- run.sh: ..." or "• Strictly PCM: ...")
+            if re.match(r"^(?:[-*•–—]|\d+[.)])\s+", ln):
+                if prose_buf:
+                    for sent in _SENT_SPLIT_RE.split(" ".join(prose_buf)):
+                        _add_candidate(pg, sent)
+                    prose_buf = []
+                clean_item = re.sub(r"^(?:[-*•–—]|\d+[.)])\s+", "", ln).strip()
+                # Temporarily widen length cap for complete bullet lines up to 420 chars
+                s_item = _sanitize_text_line(clean_item)
+                if s_item and 15 <= len(s_item) <= 420 and len(re.findall(r"[A-Za-z]{2,}", s_item)) >= 3:
+                    k_item = re.sub(r"[^a-z0-9.]+", " ", s_item.lower()).strip()
+                    if k_item and k_item not in seen_norm and not _is_garbled_math_line(s_item) and _is_readable_bullet(s_item):
+                        seen_norm.add(k_item)
+                        candidates.append((pg, s_item))
+            else:
+                prose_buf.append(ln)
+        if prose_buf:
+            for sent in _SENT_SPLIT_RE.split(" ".join(prose_buf)):
+                _add_candidate(pg, sent)
 
     if not candidates:
-        candidates = [(topic.get("start_page", 1), re.sub(r"\s+", " ", blk).strip()[:280]) for pg, blk in topic.get("items", [])[:max_bullets]]
+        for pg, blk in topic.get("items", [])[:max_bullets * 2]:
+            for sent in _SENT_SPLIT_RE.split(blk or ""):
+                s = _sanitize_text_line(sent)
+                if (
+                    28 <= len(s) <= 280
+                    and not _BOILERPLATE_RE.search(s)
+                    and not _is_garbled_math_line(s)
+                    and _is_readable_bullet(s)
+                    and _is_clean_summary_bullet(s)
+                    and _is_valid_summary_bullet(s)
+                ):
+                    candidates.append((pg, s))
+                    if len(candidates) >= max_bullets:
+                        break
+            if len(candidates) >= max_bullets:
+                break
 
     doc_tokens = [_tokenize(s) for _, s in candidates]
     df: Counter[str] = Counter()
@@ -339,9 +402,15 @@ def summarize_topic(topic: dict, max_bullets: int = 5) -> dict:
         scored.append((score, idx, pg, sent))
 
     scored.sort(key=lambda x: (-x[0], x[1]))
-    picked = sorted(scored[:max_bullets], key=lambda x: x[1])
+    cap = max(max_bullets, min(10, len(scored)))
+    picked = sorted(scored[:cap], key=lambda x: x[1])
 
-    bullets = [f"{sent} [p. {pg}]" for _, _, pg, sent in picked]
+    bullets = []
+    for _, _, pg, sent in picked:
+        clean_s = _sanitize_text_line(sent)
+        clean_s = re.sub(r"\s*\[p\.\s*\d+\]\s*$", "", clean_s, flags=re.I).strip()
+        if clean_s:
+            bullets.append(f"{clean_s} [p. {pg}]")
     return {
         "title": topic["title"],
         "start_page": topic.get("start_page", 1),
@@ -350,7 +419,7 @@ def summarize_topic(topic: dict, max_bullets: int = 5) -> dict:
     }
 
 
-def generate_and_store_summaries(db_path: Path, pdf_filename: str, max_bullets: int = 5) -> list[dict]:
+def generate_and_store_summaries(db_path: Path, pdf_filename: str, max_bullets: int = 8) -> list[dict]:
     db_file = Path(db_path).resolve()
     conn = init_db(db_file)
     conn.execute(
@@ -396,3 +465,4 @@ def generate_and_store_summaries(db_path: Path, pdf_filename: str, max_bullets: 
 
     conn.close()
     return summaries
+

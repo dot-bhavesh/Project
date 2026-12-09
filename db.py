@@ -39,3 +39,4 @@ def init_db(db_path: Path) -> sqlite3.Connection:
     )
     conn.commit()
     return conn
+

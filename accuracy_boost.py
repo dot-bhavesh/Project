@@ -92,18 +92,29 @@ def score_chunk(query: str, text: str, chapter: str = "", subject: str = "") -> 
     return round(score, 4)
 
 
-def best_excerpts(query: str, text: str, max_snippets: int = 2) -> list[str]:
+def best_excerpts(query: str, text: str, max_snippets: int = 2, chapter: str = "", subject: str = "") -> list[str]:
     if not text:
         return []
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if len(s.strip()) > 15]
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if len(s.strip()) >= 20]
     if not sentences:
         return [text[:360].strip()]
-    ranked = sorted(
-        sentences,
-        key=lambda s: score_chunk(query, s),
-        reverse=True,
-    )
-    return ranked[:max_snippets]
+    def _ex_score(s: str) -> float:
+        base = score_chunk(query, s, chapter=chapter, subject=subject)
+        # Penalize heavily symbolic/OCR-broken or code-like lines
+        non_alnum = sum(1 for ch in s if not ch.isalnum() and not ch.isspace())
+        if len(s) > 0 and (non_alnum / len(s)) > 0.14:
+            base -= 3.5
+        if len(s) > 260:
+            base -= 1.0
+        return base
+    ranked = sorted(sentences, key=_ex_score, reverse=True)
+    out: list[str] = []
+    for s in ranked:
+        if s not in out:
+            out.append(s)
+        if len(out) >= max_snippets:
+            break
+    return out
 
 
 def search_sqlite_fallback(db_path: Path, query: str, subject: str | None = None, limit: int = 8) -> list[dict]:
@@ -150,3 +161,4 @@ def search_sqlite_fallback(db_path: Path, query: str, subject: str | None = None
         return scored[:limit]
     finally:
         conn.close()
+

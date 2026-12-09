@@ -36,12 +36,44 @@ PREFIX_TO_DIR_KEY: dict[str, str] = {
 }
 
 
+def _lookup_recorded_pdf_path(pdf_filename: str | Path) -> Path | None:
+    import json
+    raw = str(pdf_filename or "").strip()
+    if not raw:
+        return None
+    base_name = Path(raw).name
+    map_candidates = [
+        Path(__file__).resolve().parent / ".pdf_source_map.json",
+        Path.cwd() / ".pdf_source_map.json",
+    ]
+    for mp in map_candidates:
+        if not mp.exists():
+            continue
+        try:
+            data = json.loads(mp.read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        for k, v in data.items():
+            if not v:
+                continue
+            if str(k).lower() == raw.lower() or Path(str(k)).name.lower() == base_name.lower():
+                p = Path(str(v)).expanduser()
+                if p.exists() and p.is_file():
+                    return p.resolve()
+    return None
+
+
 def resolve_pdf_path(
     pdf_filename: str | Path,
     books_dir: Path = DEFAULT_BOOKS_DIR,
 ) -> Path:
     """Resolve a PDF filename or path across cwd, project root, pre-mapped subject folders, and books_dir."""
     candidate = Path(pdf_filename).expanduser()
+    recorded = _lookup_recorded_pdf_path(pdf_filename)
+    if recorded is not None:
+        return recorded
 
     search_paths = [
         candidate,
@@ -189,3 +221,4 @@ if __name__ == "__main__":
     except ViewerError as exc:
         print(f"[ERROR] {exc}")
         sys.exit(1)
+

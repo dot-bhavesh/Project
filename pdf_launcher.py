@@ -38,3 +38,4 @@ def open_pdf_page(pdf_path: str | Path, page_num: int = 1) -> tuple[bool, str]:
             except Exception as exc:
                 continue
     return False, "No supported PDF viewer found (install zathura, evince, okular, or xdg-utils)."
+

@@ -105,3 +105,25 @@ def ingest_pdf(
         "page_count": len(rows_to_insert),
         "ocr_pages": ocr_count,
     }
+
+
+def _save_pdf_source_record(pdf_path: Path, db_path: Path | None = None) -> None:
+    import json
+    try:
+        p = Path(pdf_path).resolve()
+        if not p.exists():
+            return
+        roots = [Path(__file__).resolve().parent, Path.cwd()]
+        if db_path:
+            roots.insert(0, Path(db_path).resolve().parent)
+        map_file = roots[0] / ".pdf_source_map.json"
+        data = {}
+        if map_file.exists():
+            loaded = json.loads(map_file.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(loaded, dict):
+                data = loaded
+        data[p.name] = str(p)
+        map_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+

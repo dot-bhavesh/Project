@@ -495,7 +495,7 @@ def _launch_doubt_solver(db_path: Path, subject: str = "All") -> None:
         except KeyboardInterrupt:
             return
         if proc.returncode != 0:
-            sys.stdout.write(f"\n[Doubt Solver exited with status {proc.returncode}] Press Enter to return...\n")
+            sys.stdout.write(f"\n[Ask Gyan exited with status {proc.returncode}] Press Enter to return...\n")
             sys.stdout.flush()
             in_stream.readline()
     finally:
@@ -1547,7 +1547,7 @@ def _view_topic_summaries(db_path: Path, default_subject: str = "All", target_pd
                 continue
 
             styled_lines.append(("sec", sec_hdr[:inner_w]))
-            for b in clean_bullets[:5]:
+            for b in clean_bullets[:10]:
                 for wline in _wrap_tui_lines(f"• {b}", width=inner_w - 2, indent="  ", sub_indent="    "):
                     styled_lines.append(("bul", wline[:inner_w]))
             styled_lines.append(("sp", ""))
@@ -1881,7 +1881,7 @@ def run_menu(
         browse_lbl = "Browse All Chapters" if active_subject == "All" else f"Browse {active_subject} Chapters"
         hub_items = [
             f"Subject: {active_subject}  [Change]",
-            f"NCERT Doubt Solver ({active_subject})",
+            f"Ask Gyan ({active_subject})",
             f"Direct Topic & Formula Search ({active_subject})",
             browse_lbl,
             "Upload Offline Resource (PDF)",
@@ -1946,4 +1946,5 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         sys.stdout.write("\n")
         sys.stdout.flush()
+
 

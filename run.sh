@@ -36,3 +36,4 @@ done
 
 echo "No terminal emulator found. Run this script inside a terminal." >&2
 exit 1
+
